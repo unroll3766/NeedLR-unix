@@ -1,5 +1,6 @@
 # algorithms/superpoint_graph.py
 import numpy as np
+from algorithms import progress
 from sklearn.neighbors import NearestNeighbors
 import networkx as nx
 from scipy.spatial.distance import pdist, squareform
@@ -13,7 +14,7 @@ def create_knn_graph(points, k):
     :param k: Number of nearest neighbors to consider for graph construction.
     :return: NetworkX graph representing the KNN graph.
     """
-    print("Creating KNN graph...")
+    progress.info("Creating KNN graph...")
     nbrs = NearestNeighbors(n_neighbors=k, algorithm="auto").fit(points)
     distances, indices = nbrs.kneighbors(points)
 
@@ -35,7 +36,7 @@ def create_mst_graph(points):
     :param points: Numpy array of point cloud coordinates (shape: [n_points, 3]).
     :return: NetworkX graph representing the MST graph.
     """
-    print("Creating MST graph...")
+    progress.info("Creating MST graph...")
     # Calculate pairwise distances between points
     dist_matrix = squareform(pdist(points))
 

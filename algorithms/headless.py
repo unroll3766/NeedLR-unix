@@ -8,6 +8,7 @@ PointcloudView stage methods implement the same sequence with rendering.
 """
 
 import random
+import sys
 import time
 from typing import Optional
 
@@ -193,6 +194,7 @@ def run_tiled_pipeline(
     feature_names: list[str],
     params: dict,
     seed: int,
+    verbose: bool = False,
 ) -> dict:
     """Run the pipeline per tile and merge into full-cloud cluster ids.
 
@@ -223,6 +225,8 @@ def run_tiled_pipeline(
     offset = 0
     n_subsampled = 0
     for i, idx in enumerate(tiles):
+        if verbose:
+            print(f"processing tile {i + 1} of {len(tiles)}", file=sys.stderr)
         sub_points = points[idx]
         sub_features = features[idx]
         result = run_pipeline(sub_points, sub_features, feature_names, params, seed + i)

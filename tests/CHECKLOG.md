@@ -388,3 +388,12 @@ new `environment.yml` on linux-64. No display server on this machine; GUI checks
   (networkx yields tuples of sets per split level), crashing id assignment with
   TypeError — it now returns the first partition (2-way split) as lists of node
   indices. All 14 test scripts exit 0, py_compile clean, app_settings.json untouched.
+- 2026-12-19 — Quiet console for grid search: new algorithms/progress.py holds a
+  VERBOSE flag (default True, so the GUI is unchanged); the stage prints in
+  superpoint_graph.py and community_detection.py now go through progress.info().
+  grid_search.py defaults to silent stages and prints one summary line per combo to
+  stderr; --verbose re-enables stage prints and adds "processing tile X of N" per tile
+  (run_tiled_pipeline verbose param; also set in the pool initializer so spawn-based
+  start methods behave the same). Test captures stdout/stderr in-process for both
+  modes. README documents --verbose. All 14 test scripts exit 0, py_compile clean,
+  app_settings.json untouched.

@@ -98,6 +98,7 @@ python grid_search.py --cloud scene.las --label-dim classification \
   - `tile_size`: list of XY cell sizes in cloud units, or `null` for the whole cloud, e.g. `[null, 50.0]`. Tiled runs cluster each cell independently and merge with globally unique cluster ids.
 - `--seed`: fixed seed (default 42). Every combination is seeded independently, so results are fully reproducible and identical for any `--jobs` value.
 - `--jobs`: worker processes for the grid (default 1 = serial). BLAS threads are capped to 1 per worker automatically.
+- `--verbose`: show per-stage prints (`Creating KNN graph...`, `Applying ...`) and `processing tile X of N` lines. By default only one summary line per combination is printed to stderr.
 - `--resume`: skip combinations already present in `--out` and keep their rows (useful to extend a grid incrementally).
 - `--out`: CSV output, one row per combination, sorted by score descending. Columns include all parameters, `n_tiles`, `n_clusters`, `n_classes`, `mean_entropy`, `homogeneity`, `count_factor`, `score`, `ari`, `nmi`, per-stage timings (`t_downsample`, `t_graph`, `t_cluster`, `t_assign`, `t_merge`, `t_tile`, `t_total`), and `error` (rows that failed sort last).
 - `--best-labeled`: optional; writes a copy of the input cloud with the best run's per-point cluster ids in an int32 extra dimension `needlr_cluster`, ready to open in the GUI.

@@ -239,6 +239,38 @@ def check_cli_end_to_end(tmp: str, las_path: str) -> None:
     print("ok: CLI end-to-end (8 combos incl. tiled, sorted CSV, metrics, best-combo LAS export)")
 
 
+def check_verbosity(tmp: str) -> None:
+    import contextlib
+    import io
+
+    from algorithms import progress
+
+    las_path = os.path.join(tmp, "cloud.las")
+    features, names, pts = headless.load_point_cloud(las_path)
+    params = {
+        "subsampling": "random", "subsample_size": 64,
+        "superpoint_graph": "knn", "knn": 8,
+        "community_detection": "louvain",
+        "cluster_dims": ["x", "y", "z"], "cluster_dim_weights": {},
+        "tile_size": 30.0,
+    }
+    out, err = io.StringIO(), io.StringIO()
+    progress.VERBOSE = False
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        headless.run_tiled_pipeline(pts, features, names, params, seed=42, verbose=False)
+    assert "Creating KNN graph" not in out.getvalue() and "Applying" not in out.getvalue()
+    assert "processing tile" not in err.getvalue()
+    out, err = io.StringIO(), io.StringIO()
+    progress.VERBOSE = True
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        r = headless.run_tiled_pipeline(pts, features, names, params, seed=42, verbose=True)
+    assert "Creating KNN graph" in out.getvalue() and "Applying louvain" in out.getvalue()
+    assert f"processing tile 1 of {r['n_tiles']}" in err.getvalue()
+    assert f"processing tile {r['n_tiles']} of {r['n_tiles']}" in err.getvalue()
+    progress.VERBOSE = True
+    print("ok: stage prints silent by default, 'processing tile X of N' with verbose")
+
+
 def check_jobs_argv_parsing() -> None:
     import grid_search
     old = sys.argv
@@ -363,6 +395,7 @@ def main() -> int:
         check_assign_clusters()
         check_pipeline_determinism(tmp, points)
         check_tiling(tmp, points)
+        check_verbosity(tmp)
         check_cli_end_to_end(tmp, las_path)
         check_jobs_argv_parsing()
         check_parallel_and_resume(tmp, las_path)

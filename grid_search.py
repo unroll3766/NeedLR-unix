@@ -62,7 +62,7 @@ _limit_blas_threads_for_jobs()
 import numpy as np  # noqa: E402
 from sklearn.metrics import adjusted_rand_score, normalized_mutual_info_score  # noqa: E402
 
-from algorithms import headless  # noqa: E402
+from algorithms import headless, progress  # noqa: E402
 
 # Grid keys and the settings defaults used when a key is omitted.
 _GRID_DEFAULTS = {
@@ -141,11 +141,14 @@ def _compute_row(
     feature_names: list[str],
     labels: np.ndarray,
     n_classes: int,
+    verbose: bool = False,
 ) -> tuple[dict, np.ndarray]:
     """Run one grid combination and build its result row. Shared by the
     serial and multiprocessing paths."""
     t_start = time.perf_counter()
-    result = headless.run_tiled_pipeline(points, features, feature_names, params, seed)
+    result = headless.run_tiled_pipeline(
+        points, features, feature_names, params, seed, verbose=verbose
+    )
     full_ids = result["full_ids"]
 
     _, mean_entropy = headless.conditional_entropies(labels, full_ids)
@@ -183,7 +186,10 @@ def _compute_row(
 _WORKER_STATE: dict = {}
 
 
-def _init_worker(cloud_path: str, label_dim: str) -> None:
+def _init_worker(cloud_path: str, label_dim: str, verbose: bool = False) -> None:
+    # spawn start methods re-import this module, so the parent process's
+    # progress.VERBOSE setting does not carry over; set it here explicitly.
+    progress.VERBOSE = verbose
     features, feature_names, points = headless.load_point_cloud(cloud_path)
     labels = headless.load_label_dim(cloud_path, label_dim)
     _WORKER_STATE.update(
@@ -198,13 +204,13 @@ def _init_worker(cloud_path: str, label_dim: str) -> None:
 def _run_combo_worker(job: tuple) -> tuple[int, dict, object]:
     """Pool worker: run one combo, catching failures so one bad combo does
     not kill the whole grid. Returns (run index, row, full_ids or None)."""
-    run, params, seed, beta = job
+    run, params, seed, beta, verbose = job
     try:
         row, full_ids = _compute_row(
             run, params, seed, beta,
             _WORKER_STATE["points"], _WORKER_STATE["features"],
             _WORKER_STATE["feature_names"], _WORKER_STATE["labels"],
-            _WORKER_STATE["n_classes"],
+            _WORKER_STATE["n_classes"], verbose=verbose,
         )
         return run, row, full_ids
     except Exception as e:  # noqa: BLE001 - reported in the CSV row
@@ -268,6 +274,7 @@ def run_grid(
     jobs: int = 1,
     resume: bool = False,
     out_path: str = "",
+    verbose: bool = False,
 ) -> list[tuple[dict, object]]:
     """Run every grid combination headless and return one (result row,
     full-cloud cluster ids) pair per combination, unsorted. With jobs > 1
@@ -306,9 +313,11 @@ def run_grid(
         from multiprocessing import Pool
 
         with Pool(
-            processes=jobs, initializer=_init_worker, initargs=(cloud_path, label_dim)
+            processes=jobs,
+            initializer=_init_worker,
+            initargs=(cloud_path, label_dim, verbose),
         ) as pool:
-            jobs_list = [(i, params, seed, beta) for i, params, _ in todo]
+            jobs_list = [(i, params, seed, beta, verbose) for i, params, _ in todo]
             for done_i, (run, row, full_ids) in enumerate(
                 pool.imap_unordered(_run_combo_worker, jobs_list), start=1
             ):
@@ -322,7 +331,8 @@ def run_grid(
     else:
         for done_i, (i, params, key) in enumerate(todo, start=1):
             row, full_ids = _compute_row(
-                i, params, seed, beta, points, features, feature_names, labels, n_classes
+                i, params, seed, beta, points, features, feature_names, labels,
+                n_classes, verbose=verbose,
             )
             results[key] = (row, full_ids)
             print(
@@ -370,14 +380,22 @@ def main() -> int:
         action="store_true",
         help="Skip combinations already present in --out (requires a previous run)",
     )
+    parser.add_argument(
+        "--verbose",
+        action="store_true",
+        help="Show per-stage progress prints ('Creating KNN graph...', ...) and "
+        "'processing tile X of N' lines; by default only per-combo summaries "
+        "are printed to stderr",
+    )
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error("--jobs must be >= 1")
 
+    progress.VERBOSE = args.verbose
     grid = load_grid(args.grid)
     rows = run_grid(
         args.cloud, args.label_dim, grid, args.seed, args.beta,
-        jobs=args.jobs, resume=args.resume, out_path=args.out,
+        jobs=args.jobs, resume=args.resume, out_path=args.out, verbose=args.verbose,
     )
     # Errors sort last; otherwise score desc, run index asc for stable ties.
     rows.sort(key=lambda r: (r[0]["score"] is None, -(r[0]["score"] or 0.0), r[0]["run"]))
