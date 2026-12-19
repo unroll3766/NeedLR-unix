@@ -346,6 +346,21 @@ def check_parallel_and_resume(tmp: str, las_path: str) -> None:
         assert sm[k]["ari"] == pm[k]["ari"]
     print("ok: --jobs 2 gives identical results to serial (deterministic seeds)")
 
+    # Parallel progress lines must carry the full metrics (not cut off at
+    # score/error) and print the score as a rounded plain float.
+    proc = subprocess.run(
+        [ENV_PYTHON, os.path.join(REPO, "grid_search.py"), "--cloud", las_path,
+         "--label-dim", "classification", "--grid", grid_path, "--seed", "42",
+         "--out", os.path.join(tmp, "par2.csv"), "--jobs", "2"],
+        capture_output=True, text=True, cwd=tmp,
+    )
+    assert proc.returncode == 0, proc.stderr
+    line = next(l for l in proc.stderr.splitlines() if l.startswith("["))
+    assert "ari=" in line and "nmi=" in line and "clusters=" in line, line
+    score_txt = line.split("score=")[1].split()[0]
+    assert len(score_txt.split(".")[1]) <= 6, score_txt
+    print("ok: parallel progress line has full metrics, rounded score")
+
     # Resume: run a 2-combo grid, then resume the full 8-combo grid on that CSV.
     small = {k: v[:1] for k, v in grid.items()}
     small["subsampling"] = ["random"]

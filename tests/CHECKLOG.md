@@ -407,3 +407,11 @@ new `environment.yml` on linux-64. No display server on this machine; GUI checks
   K=2/N=1024/C=256 -> 1-7/9 (old linear gave ~0.751), plus a --rank-by ari CLI check.
   README formula updated. All 14 test scripts exit 0, py_compile clean,
   app_settings.json untouched.
+- 2026-12-19 — Fixed the truncated parallel log line (user-reported): the --jobs>1
+  progress print only showed run/score/error while the serial path showed
+  score/clusters/entropy/ari/nmi; both now share _progress_line so every combo logs
+  the same fields. Also grid_score now returns plain Python floats (the count factor
+  was a numpy scalar, so round(score, 6) did not shorten its repr — the cause of
+  7-decimal scores like 17.3390545 in the log). Regression test runs the CLI with
+  --jobs 2 and asserts the stderr line contains ari=/nmi=/clusters= and a <=6-decimal
+  score. All 14 test scripts exit 0, py_compile clean, app_settings.json untouched.

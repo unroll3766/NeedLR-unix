@@ -330,7 +330,8 @@ def grid_score(
             n_subsampled / n_classes
         )
         count = min(max(float(count), 0.0), 1.0)
-    return homogeneity * count, homogeneity, count
+    # plain floats, not numpy scalars, so round() in callers shortens the repr
+    return float(homogeneity * count), float(homogeneity), float(count)
 
 
 def export_cluster_ids_las(

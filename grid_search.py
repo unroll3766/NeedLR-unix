@@ -224,6 +224,17 @@ def _run_combo_worker(job: tuple) -> tuple[int, dict, object]:
         return run, row, None
 
 
+def _progress_line(done_i: int, total: int, row: dict) -> str:
+    """One-line per-combo progress summary (stderr), shared by serial and
+    parallel paths so both modes log the same fields."""
+    return (
+        f"[{done_i}/{total}] run={row['run']} score={row.get('score')} "
+        f"clusters={row.get('n_clusters')} entropy={row.get('mean_entropy')} "
+        f"ari={row.get('ari')} nmi={row.get('nmi')} "
+        f"error={row.get('error') or '-'}"
+    )
+
+
 def _load_existing_rows(out_path: str, keys: list[str]) -> list[dict]:
     """Rows from a previous run at --out (for --resume), with numeric fields
     converted back to numbers. Returns [] when there is no previous file."""
@@ -324,11 +335,7 @@ def run_grid(
             ):
                 params = dict(zip(keys, combos[run]))
                 results[tuple(_param_value(params[k]) for k in keys)] = (row, full_ids)
-                print(
-                    f"[{done_i}/{len(todo)}] run={run} score={row.get('score')} "
-                    f"error={row.get('error') or '-'}".rstrip(),
-                    file=sys.stderr,
-                )
+                print(_progress_line(done_i, len(todo), row), file=sys.stderr)
     else:
         for done_i, (i, params, key) in enumerate(todo, start=1):
             row, full_ids = _compute_row(
@@ -336,12 +343,7 @@ def run_grid(
                 n_classes, verbose=verbose,
             )
             results[key] = (row, full_ids)
-            print(
-                f"[{done_i}/{len(todo)}] run={i} score={row['score']} "
-                f"clusters={row['n_clusters']} entropy={row['mean_entropy']} "
-                f"ari={row['ari']} nmi={row['nmi']}",
-                file=sys.stderr,
-            )
+            print(_progress_line(done_i, len(todo), row), file=sys.stderr)
     return list(results.values())
 
 
