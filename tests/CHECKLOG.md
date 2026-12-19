@@ -307,3 +307,12 @@ new `environment.yml` on linux-64. No display server on this machine; GUI checks
   determinism, clustering-matrix weights/case fallback, entropy/score edge cases, NN cluster
   assignment, and a 4-combo CLI end-to-end on a synthetic 3-blob LAS (ARI > 0.9 on best).
   All 13 test scripts exit 0, py_compile clean, app_settings.json untouched by test runs.
+- 2026-12-19 — Review pass on the grid-search commit (22d681e) found a real bug:
+  assign_clusters_to_full reused label_export.assign_labels_nearest, which casts ids
+  to int8, so cluster ids >= 128 wrapped (id 256 collided with cluster 0), corrupting
+  entropy/count/ARI for any run with >127 clusters (the common case; default pipeline
+  yields ~630 clusters on 2048 points). Fixed by doing the cKDTree query in
+  algorithms/headless.py with int64 ids; regression test with 300 singleton clusters
+  passes (old int8 path demonstrably collapses to 256 distinct ids). Also fixed a
+  tautological ARI range assertion and the run_grid return type hint. All 13 test
+  scripts exit 0, py_compile clean, app_settings.json untouched.

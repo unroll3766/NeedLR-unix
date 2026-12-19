@@ -90,9 +90,11 @@ def load_grid(path: str) -> dict[str, list]:
     return grid
 
 
-def run_grid(cloud_path: str, label_dim: str, grid: dict, seed: int, beta: float) -> list[dict]:
-    """Run every grid combination headless and return one result row per
-    combination, unsorted."""
+def run_grid(
+    cloud_path: str, label_dim: str, grid: dict, seed: int, beta: float
+) -> list[tuple[dict, np.ndarray]]:
+    """Run every grid combination headless and return one (result row,
+    full-cloud cluster ids) pair per combination, unsorted."""
     features, feature_names, points = headless.load_point_cloud(cloud_path)
     labels = headless.load_label_dim(cloud_path, label_dim)
     n_classes = int(len(np.unique(labels)))

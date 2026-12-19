@@ -102,7 +102,16 @@ def check_assign_clusters() -> None:
     clusters = [[0], [1]]
     ids = headless.assign_clusters_to_full(original, sampled, clusters)
     assert list(ids) == [0, 0, 1, 1], ids
-    print("ok: assign_clusters_to_full nearest-neighbour mapping")
+    # Regression: cluster ids must survive beyond the int8 range. 300
+    # singleton clusters on 300 sampled points; ids 128..299 would wrap
+    # (and 256 would collide with cluster 0) if an int8 cast were used.
+    rng = np.random.default_rng(1)
+    sampled = rng.normal(size=(300, 3))
+    original = sampled + rng.normal(scale=1e-6, size=sampled.shape)
+    clusters = [[i] for i in range(300)]
+    ids = headless.assign_clusters_to_full(original, sampled, clusters)
+    assert ids.dtype == np.int64 and sorted(ids.tolist()) == list(range(300)), ids[:10]
+    print("ok: assign_clusters_to_full nearest-neighbour mapping + >127 cluster ids")
 
 
 def check_pipeline_determinism(tmp: str, points: np.ndarray) -> None:
@@ -165,7 +174,7 @@ def check_cli_end_to_end(tmp: str, las_path: str) -> None:
         assert 0.0 <= float(r["score"])
         assert int(r["n_classes"]) == 3
         assert int(r["n_subsampled"]) == 128
-        assert 0.0 <= float(r["ari"]) <= 1.0 or float(r["ari"]) < 0  # ARI may be negative
+        assert -1.0 <= float(r["ari"]) <= 1.0  # ARI may be negative
         assert 0.0 <= float(r["nmi"]) <= 1.0
         for t in ("t_downsample", "t_graph", "t_cluster", "t_assign", "t_total"):
             assert float(r[t]) >= 0.0

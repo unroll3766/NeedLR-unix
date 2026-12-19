@@ -13,10 +13,10 @@ from typing import Optional
 
 import laspy
 import numpy as np
+from scipy.spatial import cKDTree
 
 from algorithms import community_detection as cd
 from algorithms import downsampling, superpoint_graph
-from algorithms.label_export import assign_labels_nearest
 
 # Downsampling method name -> (function, extra kwargs), mirroring the names
 # used in config/settings.py and the GUI.
@@ -174,13 +174,16 @@ def assign_clusters_to_full(
 
     Each original point gets the id of the cluster containing its nearest
     sampled point, so the result is one cluster id per original point.
+    The cKDTree query is done here rather than via label_export's
+    assign_labels_nearest because that helper casts to int8 (label ids are
+    capped at 127) while cluster counts routinely exceed 127.
     """
     annotated_ids = np.empty(len(sampled_points), dtype=np.int64)
     for cluster_id, members in enumerate(clusters):
         annotated_ids[np.asarray(members, dtype=np.int64)] = cluster_id
-    return assign_labels_nearest(original_points, sampled_points, annotated_ids).astype(
-        np.int64
-    )
+    tree = cKDTree(sampled_points)
+    _, nearest = tree.query(original_points, k=1)
+    return annotated_ids[nearest]
 
 
 def conditional_entropies(
