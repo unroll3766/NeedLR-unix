@@ -333,3 +333,14 @@ new `environment.yml` on linux-64. No display server on this machine; GUI checks
   equivalence, 8-combo CLI run incl. tiled rows (n_tiles > 1, summed n_subsampled).
   Example grid gains "tile_size": [null, 50.0]. All 13 test scripts exit 0, py_compile
   clean, app_settings.json untouched.
+- 2026-12-19 — Review pass on the tiling commit (4cd08a7) found two real edge-case
+  bugs, both fixed: (1) knn with k > n-1 crashed on tiny tiles (ValueError from
+  NearestNeighbors) — k is now clamped to max(1, min(k, n-1)) in headless.run_pipeline;
+  (2) with clamped k=1 the KNN graph had zero edges and zero nodes (nodes were only
+  added via edges), so singleton/2-point tiles produced zero clusters and their points
+  got uninitialized ids — create_knn_graph/create_mst_graph now add all nodes
+  explicitly (behavior unchanged when edges exist, which the smoke suite confirms),
+  and assign_clusters_to_full initializes ids to -1 and returns all -1 for an empty
+  cluster list. Regression tests: tile_size=1.0 on the 450-pt blob cloud (77 tiles,
+  all points assigned, no crash) and empty-cluster assignment. All 13 test scripts
+  exit 0, py_compile clean, app_settings.json untouched.

@@ -144,7 +144,9 @@ def run_pipeline(
     )
     graph_method = params["superpoint_graph"]
     if graph_method == "knn":
-        graph = superpoint_graph.create_knn_graph(matrix, params["knn"])
+        # small tiles can have fewer points than k; clamp to what exists
+        k_value = max(1, min(int(params["knn"]), len(matrix) - 1))
+        graph = superpoint_graph.create_knn_graph(matrix, k_value)
     elif graph_method == "mst":
         graph = superpoint_graph.create_mst_graph(matrix)
     else:
@@ -257,7 +259,9 @@ def assign_clusters_to_full(
     assign_labels_nearest because that helper casts to int8 (label ids are
     capped at 127) while cluster counts routinely exceed 127.
     """
-    annotated_ids = np.empty(len(sampled_points), dtype=np.int64)
+    if not clusters or len(sampled_points) == 0:
+        return np.full(len(original_points), -1, dtype=np.int64)
+    annotated_ids = np.full(len(sampled_points), -1, dtype=np.int64)
     for cluster_id, members in enumerate(clusters):
         annotated_ids[np.asarray(members, dtype=np.int64)] = cluster_id
     tree = cKDTree(sampled_points)

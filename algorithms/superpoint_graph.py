@@ -18,6 +18,9 @@ def create_knn_graph(points, k):
     distances, indices = nbrs.kneighbors(points)
 
     G = nx.Graph()
+    # Edges alone would leave isolated points (e.g. k clamped to 1 on a tiny
+    # tile) out of the graph entirely, so add all nodes explicitly.
+    G.add_nodes_from(range(len(points)))
     for i in range(indices.shape[0]):
         for j in range(1, indices.shape[1]):  # Start from 1 to avoid self-loop
             G.add_edge(i, indices[i, j], weight=distances[i, j])
@@ -36,8 +39,9 @@ def create_mst_graph(points):
     # Calculate pairwise distances between points
     dist_matrix = squareform(pdist(points))
 
-    # Create a complete graph
+    # Create a complete graph (all nodes, even if the point set is tiny)
     G = nx.Graph()
+    G.add_nodes_from(range(len(points)))
     for i in range(len(points)):
         for j in range(i + 1, len(points)):
             G.add_edge(i, j, weight=dist_matrix[i, j])

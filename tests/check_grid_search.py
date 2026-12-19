@@ -171,7 +171,14 @@ def check_tiling(tmp: str, points: np.ndarray) -> None:
     ru = headless.run_pipeline(pts, features, names, params, seed=42)
     ru_ids = headless.assign_clusters_to_full(pts, pts[ru["sampled_indices"]], ru["clusters"])
     assert np.array_equal(rt["full_ids"], ru_ids) and rt["n_tiles"] == 1
+    # Regression: tiny tiles with knn k > tile size must not crash (k clamped),
+    # and an empty cluster list must yield -1, not uninitialized memory.
+    params["tile_size"] = 1.0
+    rs = headless.run_tiled_pipeline(pts, features, names, params, seed=42)
+    assert (rs["full_ids"] >= 0).all() and rs["n_tiles"] > 10
+    assert (headless.assign_clusters_to_full(pts, pts, []) == -1).all()
     print("ok: tiling partitions cloud, per-tile seeds deterministic, untiled path unchanged")
+    print("ok: tiny-tile knn clamp + empty-cluster assignment returns -1")
 
 
 def check_cli_end_to_end(tmp: str, las_path: str) -> None:
