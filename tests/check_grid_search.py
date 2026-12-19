@@ -93,6 +93,13 @@ def check_entropy_and_score() -> None:
     # C < K clamps the count factor to 1; H=log2 with K=2 normalizes to 1.
     score, hom, cnt = headless.grid_score(np.log(2), 1, 4, 2, 5.0)
     assert cnt == 1.0 and abs(hom - 1.0) < 1e-12 and abs(score - 1.0) < 1e-12
+    # Log-scaled count: K=2, N=1024, C=256 -> 1 - log(128)/log(512) = 1 - 7/9.
+    # The old linear factor gave 1 - 254/1022 ~= 0.751 here (nearly no penalty).
+    score, hom, cnt = headless.grid_score(0.0, 256, 1024, 2, 5.0)
+    assert abs(cnt - (1.0 - 7.0 / 9.0)) < 1e-9, cnt
+    # N <= K with C > K -> count 0 (degenerate, no division by zero).
+    score, hom, cnt = headless.grid_score(0.0, 3, 2, 2, 5.0)
+    assert cnt == 0.0
     print("ok: conditional_entropies and grid_score edge cases")
 
 
@@ -236,7 +243,19 @@ def check_cli_end_to_end(tmp: str, las_path: str) -> None:
     assert len(ids) == 450 and ids.min() >= 0 and ids.max() < int(rows[0]["n_clusters"])
     # Well-separated blobs should be found near-perfectly by at least one combo.
     assert max(scores) > 0 and float(rows[0]["ari"]) > 0.9, rows[0]
+
+    # --rank-by ari re-sorts the same grid by ARI and picks the ARI-best run.
+    out_ari = os.path.join(tmp, "results_ari.csv")
+    cmd2 = cmd[:-2] + ["--out", out_ari, "--rank-by", "ari"]
+    proc = subprocess.run(cmd2, capture_output=True, text=True, cwd=tmp)
+    assert proc.returncode == 0, proc.stderr
+    with open(out_ari) as f:
+        rows_ari = list(csv.DictReader(f))
+    aris = [float(r["ari"]) for r in rows_ari]
+    assert aris == sorted(aris, reverse=True)
+    assert float(rows_ari[0]["ari"]) == max(float(r["ari"]) for r in rows)
     print("ok: CLI end-to-end (8 combos incl. tiled, sorted CSV, metrics, best-combo LAS export)")
+    print("ok: --rank-by ari re-sorts by ARI and picks the ARI-best run")
 
 
 def check_verbosity(tmp: str) -> None:

@@ -397,3 +397,13 @@ new `environment.yml` on linux-64. No display server on this machine; GUI checks
   start methods behave the same). Test captures stdout/stderr in-process for both
   modes. README documents --verbose. All 14 test scripts exit 0, py_compile clean,
   app_settings.json untouched.
+- 2026-12-19 — Score calibration: the count factor in grid_score is now log-scaled,
+  count = 1 - log(C/K)/log(N/K) (was linear 1-(C-K)/(N-K), which is nearly flat for
+  C << N and let over-fragmented pure clusterings win on homogeneity alone — the
+  user-observed score/ARI anti-correlation). Edge cases handled: C<=K -> 1,
+  N<=K with C>K -> 0. New --rank-by {score,ari,nmi} CLI flag re-sorts the CSV and
+  selects the --best-labeled run by any of the three columns (resumed rows get
+  ari/nmi parsed back to floats too). Tests: updated grid_score expectations incl.
+  K=2/N=1024/C=256 -> 1-7/9 (old linear gave ~0.751), plus a --rank-by ari CLI check.
+  README formula updated. All 14 test scripts exit 0, py_compile clean,
+  app_settings.json untouched.

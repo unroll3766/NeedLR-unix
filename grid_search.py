@@ -240,10 +240,11 @@ def _load_existing_rows(out_path: str, keys: list[str]) -> list[dict]:
             )
         for row in reader:
             row["run"] = int(row["run"])
-            try:
-                row["score"] = float(row["score"])
-            except (TypeError, ValueError):
-                row["score"] = None
+            for col in ("score", "ari", "nmi"):
+                try:
+                    row[col] = float(row[col])
+                except (TypeError, ValueError):
+                    row[col] = None
             rows.append(row)
     return rows
 
@@ -381,6 +382,13 @@ def main() -> int:
         help="Skip combinations already present in --out (requires a previous run)",
     )
     parser.add_argument(
+        "--rank-by",
+        choices=["score", "ari", "nmi"],
+        default="score",
+        help="Column used to sort the CSV and pick the best run for "
+        "--best-labeled (default: score)",
+    )
+    parser.add_argument(
         "--verbose",
         action="store_true",
         help="Show per-stage progress prints ('Creating KNN graph...', ...) and "
@@ -397,8 +405,9 @@ def main() -> int:
         args.cloud, args.label_dim, grid, args.seed, args.beta,
         jobs=args.jobs, resume=args.resume, out_path=args.out, verbose=args.verbose,
     )
-    # Errors sort last; otherwise score desc, run index asc for stable ties.
-    rows.sort(key=lambda r: (r[0]["score"] is None, -(r[0]["score"] or 0.0), r[0]["run"]))
+    # Errors sort last; otherwise the --rank-by column desc, run asc for ties.
+    rank = args.rank_by
+    rows.sort(key=lambda r: (r[0].get(rank) is None, -(r[0].get(rank) or 0.0), r[0]["run"]))
 
     with open(args.out, "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=_CSV_FIELDS)
@@ -407,12 +416,16 @@ def main() -> int:
             writer.writerow(row)
     print(f"Wrote {len(rows)} rows to {args.out}", file=sys.stderr)
 
-    ok_rows = [r for r in rows if r[0]["score"] is not None]
+    ok_rows = [r for r in rows if r[0].get(rank) is not None]
     if args.best_labeled:
         if not ok_rows:
             print("No successful run; skipping --best-labeled export", file=sys.stderr)
             return 1
         best_row, best_ids = ok_rows[0]
+        print(
+            f"Best run {best_row['run']} by {rank}={best_row.get(rank)}",
+            file=sys.stderr,
+        )
         if best_ids is None:
             # Best combo came from a resumed previous run; re-run it serially
             # to recover its cluster ids for the export.
@@ -426,8 +439,7 @@ def main() -> int:
             )
         headless.export_cluster_ids_las(args.cloud, args.best_labeled, best_ids)
         print(
-            f"Best run {best_row['run']} (score={best_row['score']}) cluster ids "
-            f"written to {args.best_labeled}",
+            f"Best run's cluster ids written to {args.best_labeled}",
             file=sys.stderr,
         )
     return 0

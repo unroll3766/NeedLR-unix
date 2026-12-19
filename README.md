@@ -106,10 +106,10 @@ python grid_search.py --cloud scene.las --label-dim classification \
 **Scoring.** Each run's clusters are assigned to every original point by nearest sampled neighbour, then scored against `--label-dim`. With C = cluster count, K = number of distinct labels, N = subsampled point count, and H = size-weighted mean conditional entropy H(label | cluster) normalized by log K:
 
 ```
-score = exp(beta * (1 - H)) * (1 - (C - K) / (N - K))
+score = exp(beta * (1 - H)) * (1 - log(C / K) / log(N / K))
 ```
 
-The exponential factor rewards cluster homogeneity; the linear factor penalizes cluster count (annotation effort), from 1 at the ideal C = K down to 0 at C = N. `--beta` (default 5.0) tunes the homogeneity sharpness. `ari` and `nmi` are logged alongside as independent cross-checks. Note that a perfectly pure run scores e^beta, not 1 — only the ranking matters.
+The exponential factor rewards cluster homogeneity; the log-scaled factor penalizes cluster count (annotation effort), from 1 at the ideal C = K down to 0 at C = N. The log scale matters: a linear penalty against N is nearly flat for realistic C << N, which let over-fragmented but pure clusterings win. `--beta` (default 5.0) tunes the homogeneity sharpness. `ari` and `nmi` are logged alongside as independent cross-checks, and `--rank-by {score,ari,nmi}` re-sorts the CSV (and picks the `--best-labeled` run) by any of the three. Note that a perfectly pure run scores e^beta, not 1 — only the ranking matters.
 
 ## Algorithms
 

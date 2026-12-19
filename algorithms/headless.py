@@ -310,18 +310,26 @@ def grid_score(
     linear cluster-count penalty.
 
         homogeneity = exp(beta * (1 - H / log K))   (H normalized to [0, 1])
-        count       = 1 - (C - K) / (N - K), clamped to [0, 1]
+        count       = 1 - log(C / K) / log(N / K), clamped to [0, 1]
         score       = homogeneity * count
 
     C = cluster count, K = class count, N = subsampled point count.
-    Returns (score, homogeneity, count).
+    The count penalty is log-scaled: a linear penalty against N is nearly
+    flat for realistic C << N, which let over-fragmented but pure clusterings
+    win on homogeneity alone. Returns (score, homogeneity, count).
     """
     h_norm = mean_entropy / np.log(n_classes) if n_classes > 1 else 0.0
     h_norm = min(max(h_norm, 0.0), 1.0)
     homogeneity = float(np.exp(beta * (1.0 - h_norm)))
-    denom = max(n_subsampled - n_classes, 1)
-    count = 1.0 - (n_clusters - n_classes) / denom
-    count = min(max(count, 0.0), 1.0)
+    if n_clusters <= n_classes:
+        count = 1.0
+    elif n_subsampled <= n_classes:
+        count = 0.0
+    else:
+        count = 1.0 - np.log(n_clusters / n_classes) / np.log(
+            n_subsampled / n_classes
+        )
+        count = min(max(float(count), 0.0), 1.0)
     return homogeneity * count, homogeneity, count
 
 
