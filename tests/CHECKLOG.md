@@ -415,3 +415,16 @@ new `environment.yml` on linux-64. No display server on this machine; GUI checks
   7-decimal scores like 17.3390545 in the log). Regression test runs the CLI with
   --jobs 2 and asserts the stderr line contains ari=/nmi=/clusters= and a <=6-decimal
   score. All 14 test scripts exit 0, py_compile clean, app_settings.json untouched.
+- 2026-12-19 — Adversarial review found serial/parallel error-handling asymmetry in
+  grid_search.py: the try/except lived only in the pool worker, so under the default
+  serial mode (--jobs 1) one failing combo crashed the whole run while --jobs 2 produced
+  an error row (the existing test only exercised --jobs 2). Fix: the try/except moved
+  into _compute_row itself (new _compute_row_inner holds the body), so serial and
+  parallel share identical per-combo error rows; _run_combo_worker is now a plain
+  passthrough. Also added an explicit empty-cloud guard in run_grid (ValueError
+  "<path> contains no points") so a 0-point LAS fails fast with a clear message
+  instead of a raw cKDTree/NearestNeighbors crash. Tests: new
+  check_serial_error_rows_and_empty_cloud in check_grid_search.py runs the bad-method
+  grid serially (exit 0, 1 error row + 1 ok row, error names the bad method) and an
+  empty-LAS CLI run (nonzero exit, "contains no points" on stderr). All 14 test
+  scripts exit 0, py_compile clean, app_settings.json untouched.

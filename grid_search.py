@@ -144,7 +144,36 @@ def _compute_row(
     verbose: bool = False,
 ) -> tuple[dict, np.ndarray]:
     """Run one grid combination and build its result row. Shared by the
-    serial and multiprocessing paths."""
+    serial and multiprocessing paths. A failing combo yields an error row
+    (score None, error message set) instead of raising, in both modes."""
+    try:
+        return _compute_row_inner(
+            run, params, seed, beta, points, features, feature_names, labels,
+            n_classes, verbose,
+        )
+    except Exception as e:  # noqa: BLE001 - reported in the CSV row
+        row = {
+            "run": run,
+            **{k: _param_value(v) for k, v in params.items()},
+            "n_classes": n_classes,
+            "score": None,
+            "error": f"{type(e).__name__}: {e}",
+        }
+        return row, None
+
+
+def _compute_row_inner(
+    run: int,
+    params: dict,
+    seed: int,
+    beta: float,
+    points: np.ndarray,
+    features: np.ndarray,
+    feature_names: list[str],
+    labels: np.ndarray,
+    n_classes: int,
+    verbose: bool,
+) -> tuple[dict, np.ndarray]:
     t_start = time.perf_counter()
     result = headless.run_tiled_pipeline(
         points, features, feature_names, params, seed, verbose=verbose
@@ -205,23 +234,13 @@ def _run_combo_worker(job: tuple) -> tuple[int, dict, object]:
     """Pool worker: run one combo, catching failures so one bad combo does
     not kill the whole grid. Returns (run index, row, full_ids or None)."""
     run, params, seed, beta, verbose = job
-    try:
-        row, full_ids = _compute_row(
-            run, params, seed, beta,
-            _WORKER_STATE["points"], _WORKER_STATE["features"],
-            _WORKER_STATE["feature_names"], _WORKER_STATE["labels"],
-            _WORKER_STATE["n_classes"], verbose=verbose,
-        )
-        return run, row, full_ids
-    except Exception as e:  # noqa: BLE001 - reported in the CSV row
-        row = {
-            "run": run,
-            **{k: _param_value(v) for k, v in params.items()},
-            "n_classes": _WORKER_STATE["n_classes"],
-            "score": None,
-            "error": f"{type(e).__name__}: {e}",
-        }
-        return run, row, None
+    row, full_ids = _compute_row(
+        run, params, seed, beta,
+        _WORKER_STATE["points"], _WORKER_STATE["features"],
+        _WORKER_STATE["feature_names"], _WORKER_STATE["labels"],
+        _WORKER_STATE["n_classes"], verbose=verbose,
+    )
+    return run, row, full_ids
 
 
 def _progress_line(done_i: int, total: int, row: dict) -> str:
@@ -293,6 +312,8 @@ def run_grid(
     the combinations run in a multiprocessing pool; results are identical to
     the serial run because every combo is seeded independently."""
     features, feature_names, points = headless.load_point_cloud(cloud_path)
+    if len(points) == 0:
+        raise ValueError(f"{cloud_path} contains no points")
     labels = headless.load_label_dim(cloud_path, label_dim)
     n_classes = int(len(np.unique(labels)))
     print(

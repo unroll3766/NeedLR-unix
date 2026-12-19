@@ -419,6 +419,51 @@ def check_parallel_and_resume(tmp: str, las_path: str) -> None:
     print("ok: failing combo produces an error row without killing the grid")
 
 
+def check_serial_error_rows_and_empty_cloud(tmp: str, las_path: str) -> None:
+    # A grid with one invalid subsampling method, run SERIALLY (default
+    # --jobs 1): the bad combos must become error rows, not kill the run.
+    grid_path = os.path.join(tmp, "grid_cli.json")
+    grid = {
+        "subsampling": ["not_a_method", "random"],
+        "subsample_size": [64],
+        "superpoint_graph": ["knn"],
+        "knn": [8],
+        "community_detection": ["label_propagation"],
+    }
+    with open(grid_path, "w") as f:
+        json.dump(grid, f)
+    out_bad = os.path.join(tmp, "bad_serial.csv")
+    proc = subprocess.run(
+        [ENV_PYTHON, os.path.join(REPO, "grid_search.py"), "--cloud", las_path,
+         "--label-dim", "classification", "--grid", grid_path, "--seed", "42",
+         "--out", out_bad],
+        capture_output=True, text=True, cwd=tmp,
+    )
+    assert proc.returncode == 0, proc.stderr
+    with open(out_bad) as f:
+        rows = list(csv.DictReader(f))
+    errs = [r for r in rows if r["error"]]
+    oks = [r for r in rows if not r["error"]]
+    assert len(errs) == 1 and len(oks) == 1, (len(errs), len(oks))
+    assert "not_a_method" in errs[0]["error"]
+    assert errs[0]["score"] == ""
+    print("ok: serial mode turns a failing combo into an error row (exit 0)")
+
+    # An empty LAS must fail fast with a clear message, not a raw crash.
+    empty_path = os.path.join(tmp, "empty.las")
+    header = laspy.LasHeader(point_format=3, version="1.2")
+    laspy.LasData(header).write(empty_path)
+    proc = subprocess.run(
+        [ENV_PYTHON, os.path.join(REPO, "grid_search.py"), "--cloud", empty_path,
+         "--label-dim", "classification", "--grid", grid_path, "--seed", "42",
+         "--out", os.path.join(tmp, "empty.csv")],
+        capture_output=True, text=True, cwd=tmp,
+    )
+    assert proc.returncode != 0, "empty cloud must exit nonzero"
+    assert "contains no points" in proc.stderr, proc.stderr
+    print("ok: empty cloud exits nonzero with a clear error")
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         las_path = os.path.join(tmp, "cloud.las")
@@ -433,6 +478,7 @@ def main() -> int:
         check_cli_end_to_end(tmp, las_path)
         check_jobs_argv_parsing()
         check_parallel_and_resume(tmp, las_path)
+        check_serial_error_rows_and_empty_cloud(tmp, las_path)
     print("all grid-search checks passed")
     return 0
 
