@@ -239,6 +239,23 @@ def check_cli_end_to_end(tmp: str, las_path: str) -> None:
     print("ok: CLI end-to-end (8 combos incl. tiled, sorted CSV, metrics, best-combo LAS export)")
 
 
+def check_jobs_argv_parsing() -> None:
+    import grid_search
+    old = sys.argv
+    try:
+        sys.argv = ["grid_search.py", "--jobs", "4"]
+        assert grid_search._jobs_from_argv() == 4
+        sys.argv = ["grid_search.py", "--jobs=7"]
+        assert grid_search._jobs_from_argv() == 7
+        sys.argv = ["grid_search.py"]
+        assert grid_search._jobs_from_argv() == 1
+        sys.argv = ["grid_search.py", "--jobs", "bogus"]
+        assert grid_search._jobs_from_argv() == 1
+    finally:
+        sys.argv = old
+    print("ok: --jobs argv parsing (--jobs N and --jobs=N forms)")
+
+
 def check_parallel_and_resume(tmp: str, las_path: str) -> None:
     grid = {
         "subsampling": ["bucket_fps_kdline_medium", "random"],
@@ -334,6 +351,7 @@ def main() -> int:
         check_pipeline_determinism(tmp, points)
         check_tiling(tmp, points)
         check_cli_end_to_end(tmp, las_path)
+        check_jobs_argv_parsing()
         check_parallel_and_resume(tmp, las_path)
     print("all grid-search checks passed")
     return 0

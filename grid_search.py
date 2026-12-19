@@ -32,17 +32,27 @@ import sys
 import time
 
 
+def _jobs_from_argv() -> int:
+    """Extract --jobs from sys.argv, handling both '--jobs 4' and '--jobs=4'."""
+    for a in sys.argv[1:]:
+        if a.startswith("--jobs="):
+            try:
+                return int(a.split("=", 1)[1])
+            except ValueError:
+                return 1
+    if "--jobs" in sys.argv:
+        try:
+            return int(sys.argv[sys.argv.index("--jobs") + 1])
+        except (ValueError, IndexError):
+            return 1
+    return 1
+
+
 def _limit_blas_threads_for_jobs() -> None:
     """With --jobs N, each worker process would otherwise spawn one BLAS
     thread per core (OpenBLAS default), oversubscribing the machine N-fold.
     Must run before numpy/scipy are imported, hence the sys.argv pre-scan."""
-    jobs = 1
-    if "--jobs" in sys.argv:
-        try:
-            jobs = int(sys.argv[sys.argv.index("--jobs") + 1])
-        except (ValueError, IndexError):
-            jobs = 1
-    if jobs > 1:
+    if _jobs_from_argv() > 1:
         for var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
             os.environ.setdefault(var, "1")
 

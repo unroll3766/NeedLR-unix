@@ -355,3 +355,12 @@ new `environment.yml` on linux-64. No display server on this machine; GUI checks
   test). Failing combos produce an error row (sorted last) instead of killing the
   pool (tested with an invalid subsampling method, --jobs 2). All 13 test scripts
   exit 0, py_compile clean, app_settings.json untouched.
+- 2026-12-19 — Review pass on the multiprocessing commit (cafd3e2): fixed the BLAS
+  thread-limit pre-scan to also handle the "--jobs=N" form (previously only "--jobs N",
+  so the = form silently skipped capping BLAS threads); added unit checks for both
+  forms plus a bogus value. Rest of the commit re-verified by reading: results keyed by
+  param tuple (resume collision fix), worker error rows carry an error column and sort
+  last, serial/parallel share _compute_row, spawn-safe top-level worker/initializer.
+  Known behavior, accepted: duplicate values within one grid list collapse to one row
+  (same param tuple). All 13 test scripts exit 0, py_compile clean, app_settings.json
+  untouched.
