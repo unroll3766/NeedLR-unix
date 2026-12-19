@@ -1,0 +1,196 @@
+# tests/check_grid_search.py
+"""Checks for the headless grid search (algorithms/headless.py + grid_search.py).
+
+Run from the repo root with the NeedLR env python:
+    python tests/check_grid_search.py
+Exits 0 on success. All artifacts go to a temp dir; the repo is untouched.
+"""
+
+import csv
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+import laspy
+import numpy as np
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, REPO)
+
+from algorithms import community_detection as cd  # noqa: E402
+from algorithms import headless  # noqa: E402
+
+ENV_PYTHON = sys.executable
+
+
+def make_labelled_las(path: str, n_per_class: int = 150, seed: int = 0) -> np.ndarray:
+    """Three well-separated Gaussian blobs labelled 0/1/2 in a LAS file.
+
+    Returns the (N, 3) xyz array so tests can reason about geometry."""
+    rng = np.random.default_rng(seed)
+    centers = np.array([[0.0, 0.0, 0.0], [50.0, 0.0, 0.0], [0.0, 50.0, 0.0]])
+    xs, labels = [], []
+    for c in range(3):
+        xs.append(centers[c] + rng.normal(0, 1.0, size=(n_per_class, 3)))
+        labels.extend([c] * n_per_class)
+    points = np.vstack(xs)
+    header = laspy.LasHeader(point_format=3, version="1.2")
+    header.offsets = points.min(axis=0)
+    header.scales = [0.001, 0.001, 0.001]
+    las = laspy.LasData(header)
+    las.x, las.y, las.z = points[:, 0], points[:, 1], points[:, 2]
+    las.classification = np.asarray(labels, dtype=np.uint8)
+    las.write(path)
+    return points
+
+
+def check_seed_plumbing() -> None:
+    import networkx as nx
+
+    g = nx.karate_club_graph()
+    a = cd.louvain(g, seed=123)
+    b = cd.louvain(g, seed=123)
+    assert a == b, "louvain with same seed must be deterministic"
+    a = cd.asyn_lpa_communities(g, seed=123)
+    b = cd.asyn_lpa_communities(g, seed=123)
+    assert a == b, "asyn_lpa with same seed must be deterministic"
+    headless.seed_all(7)
+    a = cd.label_propagation(g)
+    headless.seed_all(7)
+    b = cd.label_propagation(g)
+    assert a == b, "label_propagation must be deterministic under seed_all"
+    print("ok: seed plumbing (louvain/asyn_lpa seed kwarg, label_propagation via seed_all)")
+
+
+def check_clustering_matrix() -> None:
+    feats = np.array([[1.0, 10.0, 100.0], [2.0, 20.0, 200.0]])
+    names = ["x", "y", "z"]
+    m = headless.clustering_matrix(feats, names, ["x", "z"], {"z": 0.5})
+    assert np.allclose(m, [[1.0, 50.0], [2.0, 100.0]]), m
+    m = headless.clustering_matrix(feats, names, ["X", "Y"])  # case-insensitive
+    assert np.allclose(m, feats[:, :2]), m
+    m = headless.clustering_matrix(feats, names, ["nonexistent"])
+    assert np.allclose(m, feats), "unknown dims fall back to xyz"
+    print("ok: clustering_matrix dim selection, weights, case-insensitivity, fallback")
+
+
+def check_entropy_and_score() -> None:
+    labels = np.array([0, 0, 1, 1])
+    # Perfect clusters -> zero entropy.
+    _, mean_h = headless.conditional_entropies(labels, np.array([0, 0, 1, 1]))
+    assert mean_h == 0.0, mean_h
+    # One mixed cluster -> H = log 2.
+    _, mean_h = headless.conditional_entropies(labels, np.array([0, 0, 0, 0]))
+    assert abs(mean_h - np.log(2)) < 1e-12, mean_h
+    # grid_score: K=2, C=2, N=4, H=0 -> homogeneity e^beta, count factor 1.
+    score, hom, cnt = headless.grid_score(0.0, n_clusters=2, n_subsampled=4, n_classes=2, beta=5.0)
+    assert abs(hom - np.exp(5.0)) < 1e-9 and cnt == 1.0 and abs(score - np.exp(5.0)) < 1e-9
+    # Worst case C=N -> count factor 0 -> score 0.
+    score, hom, cnt = headless.grid_score(0.0, 4, 4, 2, 5.0)
+    assert cnt == 0.0 and score == 0.0
+    # C < K clamps the count factor to 1; H=log2 with K=2 normalizes to 1.
+    score, hom, cnt = headless.grid_score(np.log(2), 1, 4, 2, 5.0)
+    assert cnt == 1.0 and abs(hom - 1.0) < 1e-12 and abs(score - 1.0) < 1e-12
+    print("ok: conditional_entropies and grid_score edge cases")
+
+
+def check_assign_clusters() -> None:
+    original = np.array([[0.0, 0, 0], [0.1, 0, 0], [10.0, 0, 0], [10.1, 0, 0]])
+    sampled = np.array([[0.0, 0, 0], [10.0, 0, 0]])
+    clusters = [[0], [1]]
+    ids = headless.assign_clusters_to_full(original, sampled, clusters)
+    assert list(ids) == [0, 0, 1, 1], ids
+    print("ok: assign_clusters_to_full nearest-neighbour mapping")
+
+
+def check_pipeline_determinism(tmp: str, points: np.ndarray) -> None:
+    las_path = os.path.join(tmp, "cloud.las")
+    features, names, pts = headless.load_point_cloud(las_path)
+    # LAS stores scaled ints; scale is 0.001, so allow half a scale step.
+    assert np.allclose(pts, points, atol=5e-4), "xyz round-trip through LAS"
+    assert names[:3] == ["x", "y", "z"] and "classification" in names
+    params = {
+        "subsampling": "random",
+        "subsample_size": 128,
+        "superpoint_graph": "knn",
+        "knn": 8,
+        "community_detection": "louvain",
+        "cluster_dims": ["x", "y", "z"],
+        "cluster_dim_weights": {},
+    }
+    r1 = headless.run_pipeline(pts, features, names, params, seed=42)
+    r2 = headless.run_pipeline(pts, features, names, params, seed=42)
+    assert r1["clusters"] == r2["clusters"], "same seed must give identical clusters"
+    assert list(r1["sampled_indices"]) == list(r2["sampled_indices"])
+    assert len(r1["sampled_indices"]) == 128
+    assert set(r1["timings"]) == {"downsample", "graph", "cluster"}
+    print("ok: headless pipeline determinism with fixed seed (random subsampling + louvain)")
+
+
+def check_cli_end_to_end(tmp: str, las_path: str) -> None:
+    grid = {
+        "subsampling": ["bucket_fps_kdline_medium", "random"],
+        "subsample_size": [128],
+        "superpoint_graph": ["knn"],
+        "knn": [8],
+        "community_detection": ["louvain", "label_propagation"],
+        "cluster_dims": [["x", "y", "z"]],
+        "cluster_dim_weights": [{}],
+    }
+    grid_path = os.path.join(tmp, "grid.json")
+    with open(grid_path, "w") as f:
+        json.dump(grid, f)
+    out_csv = os.path.join(tmp, "results.csv")
+    best_las = os.path.join(tmp, "best.las")
+    cmd = [
+        ENV_PYTHON,
+        os.path.join(REPO, "grid_search.py"),
+        "--cloud", las_path,
+        "--label-dim", "classification",
+        "--grid", grid_path,
+        "--seed", "42",
+        "--out", out_csv,
+        "--best-labeled", best_las,
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, cwd=tmp)
+    assert proc.returncode == 0, proc.stderr
+    with open(out_csv) as f:
+        rows = list(csv.DictReader(f))
+    assert len(rows) == 4, f"expected 4 grid rows, got {len(rows)}"
+    scores = [float(r["score"]) for r in rows]
+    assert scores == sorted(scores, reverse=True), "CSV must be sorted by score desc"
+    for r in rows:
+        assert 0.0 <= float(r["score"])
+        assert int(r["n_classes"]) == 3
+        assert int(r["n_subsampled"]) == 128
+        assert 0.0 <= float(r["ari"]) <= 1.0 or float(r["ari"]) < 0  # ARI may be negative
+        assert 0.0 <= float(r["nmi"]) <= 1.0
+        for t in ("t_downsample", "t_graph", "t_cluster", "t_assign", "t_total"):
+            assert float(r[t]) >= 0.0
+    best = laspy.read(best_las)
+    assert "needlr_cluster" in best.point_format.dimension_names
+    ids = np.asarray(best.needlr_cluster)
+    assert len(ids) == 450 and ids.min() >= 0 and ids.max() < int(rows[0]["n_clusters"])
+    # Well-separated blobs should be found near-perfectly by at least one combo.
+    assert max(scores) > 0 and float(rows[0]["ari"]) > 0.9, rows[0]
+    print("ok: CLI end-to-end (4 combos, sorted CSV, metrics, best-combo LAS export)")
+
+
+def main() -> int:
+    with tempfile.TemporaryDirectory() as tmp:
+        las_path = os.path.join(tmp, "cloud.las")
+        points = make_labelled_las(las_path)
+        check_seed_plumbing()
+        check_clustering_matrix()
+        check_entropy_and_score()
+        check_assign_clusters()
+        check_pipeline_determinism(tmp, points)
+        check_cli_end_to_end(tmp, las_path)
+    print("all grid-search checks passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

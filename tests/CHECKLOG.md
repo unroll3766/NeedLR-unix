@@ -294,3 +294,16 @@ new `environment.yml` on linux-64. No display server on this machine; GUI checks
   manual_pipeline=true and asserts the buttons exist and are enabled; verified
   it fails with the exact AttributeError on the pre-fix ordering. All 12 test
   scripts exit 0, py_compile clean, offscreen main.py OK (124).
+- 2026-12-19 — Headless grid search implemented and verified (tests/check_grid_search.py,
+  exit 0): new algorithms/headless.py composes load(LAS/LAZ features+label dim) ->
+  downsample -> graph -> community detection without mayavi/PyQt, with fixed-seed support
+  (seed_all seeds random+numpy; community_detection wrappers gained optional seed=None
+  kwargs for asyn_lpa/louvain/kernighan_lin, label_propagation covered via global seeds).
+  Clusters are mapped to the full cloud via assign_labels_nearest; scoring is per-cluster
+  conditional entropy + multiplicative grid score exp(beta*(1-H/logK)) * (1-(C-K)/(N-K))
+  plus ARI/NMI cross-checks; per-stage timings logged. New CLI grid_search.py takes a
+  JSON grid spec (cartesian product), writes a score-sorted CSV, and can export the best
+  run's cluster ids as an int32 LAS extra dim "needlr_cluster". Tests cover seed
+  determinism, clustering-matrix weights/case fallback, entropy/score edge cases, NN cluster
+  assignment, and a 4-combo CLI end-to-end on a synthetic 3-blob LAS (ARI > 0.9 on best).
+  All 13 test scripts exit 0, py_compile clean, app_settings.json untouched by test runs.
