@@ -78,7 +78,7 @@ Platform notes:
 
 ### Headless Grid Search
 
-`grid_search.py` runs NeedLR without the GUI to find the parameterization that best matches a labelled point cloud. It sweeps a grid of pipeline parameters, runs each combination with a fixed seed, maps the clusters back onto the full cloud, and scores them against a ground-truth LAS label dimension. Use it to answer questions like "which features should we cluster on, how much should we subsample, and which clustering strategy fits this cloud?"
+`grid_search.py` runs NeedLR without the GUI (no display needed) to find the parameterization that best matches a labelled point cloud. It sweeps a grid of pipeline parameters, runs each combination with a fixed seed, maps the clusters back onto the full cloud, and scores them against a ground-truth LAS label dimension. Use it to answer questions like "which features should we cluster on, how much should we subsample, and which clustering strategy fits this cloud?"
 
 ```bash
 python grid_search.py --cloud scene.las --label-dim classification \

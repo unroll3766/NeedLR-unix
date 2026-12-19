@@ -225,7 +225,14 @@ def _load_existing_rows(out_path: str, keys: list[str]) -> list[dict]:
         return []
     rows = []
     with open(out_path, newline="") as f:
-        for row in csv.DictReader(f):
+        reader = csv.DictReader(f)
+        missing = {"run", "score"} - set(reader.fieldnames or [])
+        if missing:
+            raise ValueError(
+                f"--resume: {out_path} is not a grid_search CSV (missing columns: "
+                f"{sorted(missing)})"
+            )
+        for row in reader:
             row["run"] = int(row["run"])
             try:
                 row["score"] = float(row["score"])

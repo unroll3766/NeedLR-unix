@@ -196,11 +196,13 @@ def run_tiled_pipeline(
 ) -> dict:
     """Run the pipeline per tile and merge into full-cloud cluster ids.
 
-    Each tile runs run_pipeline with seed + tile_index (so every tile is
-    reproducible independent of tile count/order) and its clusters are
-    assigned to the tile's original points; global cluster id = running
-    offset + local id (the P_i_C_j scheme). Stage timings are summed across
-    tiles; tile and merge get their own columns.
+    params may include "tile_size" (XY cell side length; None/<=0 means one
+    tile = the whole cloud). Each tile runs run_pipeline with
+    seed + tile_index (so every tile is reproducible independent of tile
+    count/order) and its clusters are assigned to the tile's original
+    points; global cluster id = running offset + local id (the P_i_C_j
+    scheme). Stage timings are summed across tiles; tile and merge get
+    their own columns.
 
     Returns full_ids (int64 per original point, -1 if never assigned),
     n_clusters, n_subsampled, n_tiles, and timings.

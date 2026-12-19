@@ -316,6 +316,19 @@ def check_parallel_and_resume(tmp: str, las_path: str) -> None:
         assert r["score"] == sm[key(r)]["score"]
     print("ok: --resume keeps previous rows and skips done combos")
 
+    # --resume on a non-grid-search CSV must fail with a clear error.
+    foreign = os.path.join(tmp, "foreign.csv")
+    with open(foreign, "w") as f:
+        f.write("a,b\n1,2\n")
+    proc = subprocess.run(
+        [ENV_PYTHON, os.path.join(REPO, "grid_search.py"), "--cloud", las_path,
+         "--label-dim", "classification", "--grid", grid_path, "--seed", "42",
+         "--out", foreign, "--resume"],
+        capture_output=True, text=True, cwd=tmp,
+    )
+    assert proc.returncode != 0 and "not a grid_search CSV" in proc.stderr, proc.stderr
+    print("ok: --resume on a foreign CSV raises a clear error")
+
     # Error handling: one invalid combo must not kill the grid.
     bad = dict(grid)
     bad["subsampling"] = ["not_a_method", "random"]

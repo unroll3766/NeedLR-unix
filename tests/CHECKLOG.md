@@ -365,3 +365,14 @@ new `environment.yml` on linux-64. No display server on this machine; GUI checks
   (same param tuple). All 13 test scripts exit 0, py_compile clean, app_settings.json
   untouched.
 - 2026-12-19 — README documents the headless grid search (usage, grid JSON keys/valid values, scoring formula, CSV columns, tiling, --jobs/--resume, --best-labeled); claims cross-checked against code (method/algorithm names, grid keys, CSV columns) programmatically. Commit a581754.
+- 2026-12-19 — Repo-wide review pass: environment.yml already includes scikit-learn
+  (ARI/NMI) so no env change needed; grid_search.py docstring/README example grids
+  include tile_size; README cross-checked against code again. Hardened: --resume on a
+  CSV that is not a grid_search output now raises a clear ValueError instead of a raw
+  TypeError (test added). Docstring of run_tiled_pipeline now documents tile_size;
+  README notes the tool needs no display. Not changed, accepted: load_point_cloud and
+  load_label_dim each read the LAS once per worker (not per combo), and the
+  algorithms/* stage prints still go to stdout (pre-existing GUI-shared behavior).
+  All 13 test scripts exit 0, py_compile clean, offscreen main.py still enters the
+  Qt event loop (exit 124), git tree clean of test artifacts, app_settings.json
+  untouched.
