@@ -376,3 +376,15 @@ new `environment.yml` on linux-64. No display server on this machine; GUI checks
   All 13 test scripts exit 0, py_compile clean, offscreen main.py still enters the
   Qt event loop (exit 124), git tree clean of test artifacts, app_settings.json
   untouched.
+- 2026-12-19 — Exhaustive combination sweep (new tests/check_all_combos.py, exit 0,
+  272 combos, ~37 s on a 240-pt synthetic LAS, numpy FPS fallbacks since no CUDA):
+  7 subsamplers x {knn k=8, knn k=2, mst} x all 6 clusterers x {untiled, 40-unit tiles}
+  (252), dims/weights variants x all clusterers (12), subsample_size>n x graph x
+  clusterer (8) — 0 failures, plus seed-determinism of every clusterer under tiling.
+  The sweep caught two real combination bugs, both fixed in community_detection.py:
+  (1) modularity/girvan_newman wrappers had no seed kwarg while headless.run_pipeline
+  passes seed= to every clusterer (user-reported crash); both now accept seed=None
+  (ignored — both are deterministic); (2) girvan_newman returned lists of node SETS
+  (networkx yields tuples of sets per split level), crashing id assignment with
+  TypeError — it now returns the first partition (2-way split) as lists of node
+  indices. All 14 test scripts exit 0, py_compile clean, app_settings.json untouched.

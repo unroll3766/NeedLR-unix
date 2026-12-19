@@ -30,16 +30,20 @@ def asyn_lpa_communities(graph, seed=None):
     return [list(community) for community in communities]
 
 
-def girvan_newman(graph):
+def girvan_newman(graph, seed=None):
     """
     Apply the Girvan-Newman community detection algorithm.
 
     :param graph: NetworkX graph
-    :return: List of lists, where each sublist contains the nodes in a cluster
+    :param seed: Ignored; this algorithm is deterministic.
+    :return: List of lists, where each sublist contains the nodes in a cluster.
+        networkx yields successive partitions (tuples of node sets) as edges
+        are removed; the first partition (the 2-way split) is returned, as
+        cluster lists must contain node indices, not sets.
     """
     print("Applying girvan_newman...")
-    communities = nx.community.girvan_newman(graph)
-    return [list(community) for community in communities]
+    first_partition = next(nx.community.girvan_newman(graph))
+    return [list(community) for community in first_partition]
 
 
 def louvain(graph, seed=None):
@@ -55,11 +59,12 @@ def louvain(graph, seed=None):
     return [list(community) for community in communities]
 
 
-def modularity(graph):
+def modularity(graph, seed=None):
     """
     Apply the modularity community detection algorithm.
 
     :param graph: NetworkX graph
+    :param seed: Ignored; this algorithm is deterministic.
     :return: List of lists, where each sublist contains the nodes in a cluster
     """
     print("Applying modularity...")
