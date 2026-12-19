@@ -1,0 +1,9 @@
+{
+  "subsampling": ["bucket_fps_kdline_medium", "random"],
+  "subsample_size": [1024, 2048],
+  "superpoint_graph": ["knn"],
+  "knn": [8, 16],
+  "community_detection": ["label_propagation", "louvain"],
+  "cluster_dims": [["x", "y", "z"], ["x", "y", "z", "intensity"]],
+  "cluster_dim_weights": [{}]
+}

@@ -316,3 +316,8 @@ new `environment.yml` on linux-64. No display server on this machine; GUI checks
   passes (old int8 path demonstrably collapses to 256 distinct ids). Also fixed a
   tautological ARI range assertion and the run_grid return type hint. All 13 test
   scripts exit 0, py_compile clean, app_settings.json untouched.
+- 2026-12-19 — Example grid added (examples/grid_example.json, 32 combos: 2 subsampling x
+  2 sizes x knn k{8,16} x {label_propagation,louvain} x 2 dim-sets; mst/girvan_newman
+  deliberately omitted for runtime). Verified by running grid_search.py end-to-end on a
+  synthetic 3-blob LAS with an intensity dim: 32 CSV rows sorted by score desc, top score
+  147.09 (~e^5, pure clusters), best-combo LAS export with needlr_cluster extra dim OK.
