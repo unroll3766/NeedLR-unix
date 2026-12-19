@@ -14,25 +14,45 @@ Example grid file:
   "knn": [8, 16],
   "community_detection": ["label_propagation", "louvain"],
   "cluster_dims": [["x", "y", "z"], ["x", "y", "z", "intensity"]],
-  "cluster_dim_weights": [{}, {"intensity": 0.5}]
+  "cluster_dim_weights": [{}, {"intensity": 0.5}],
+  "tile_size": [null, 50.0]
 }
 
 Usage:
   python grid_search.py --cloud scene.las --label-dim classification \
-      --grid grid.json --out results.csv --best-labeled best.las
+      --grid grid.json --out results.csv --best-labeled best.las --jobs 8
 """
 
 import argparse
 import csv
 import itertools
 import json
+import os
 import sys
 import time
 
-import numpy as np
-from sklearn.metrics import adjusted_rand_score, normalized_mutual_info_score
 
-from algorithms import headless
+def _limit_blas_threads_for_jobs() -> None:
+    """With --jobs N, each worker process would otherwise spawn one BLAS
+    thread per core (OpenBLAS default), oversubscribing the machine N-fold.
+    Must run before numpy/scipy are imported, hence the sys.argv pre-scan."""
+    jobs = 1
+    if "--jobs" in sys.argv:
+        try:
+            jobs = int(sys.argv[sys.argv.index("--jobs") + 1])
+        except (ValueError, IndexError):
+            jobs = 1
+    if jobs > 1:
+        for var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
+            os.environ.setdefault(var, "1")
+
+
+_limit_blas_threads_for_jobs()
+
+import numpy as np  # noqa: E402
+from sklearn.metrics import adjusted_rand_score, normalized_mutual_info_score  # noqa: E402
+
+from algorithms import headless  # noqa: E402
 
 # Grid keys and the settings defaults used when a key is omitted.
 _GRID_DEFAULTS = {
@@ -73,6 +93,7 @@ _CSV_FIELDS = [
     "t_merge",
     "t_tile",
     "t_total",
+    "error",
 ]
 
 
@@ -95,11 +116,146 @@ def load_grid(path: str) -> dict[str, list]:
     return grid
 
 
+def _param_value(v) -> str:
+    """Canonical string form of a grid value, as written to the CSV."""
+    return json.dumps(v) if isinstance(v, (list, dict)) or v is None else str(v)
+
+
+def _compute_row(
+    run: int,
+    params: dict,
+    seed: int,
+    beta: float,
+    points: np.ndarray,
+    features: np.ndarray,
+    feature_names: list[str],
+    labels: np.ndarray,
+    n_classes: int,
+) -> tuple[dict, np.ndarray]:
+    """Run one grid combination and build its result row. Shared by the
+    serial and multiprocessing paths."""
+    t_start = time.perf_counter()
+    result = headless.run_tiled_pipeline(points, features, feature_names, params, seed)
+    full_ids = result["full_ids"]
+
+    _, mean_entropy = headless.conditional_entropies(labels, full_ids)
+    score, homogeneity, count_factor = headless.grid_score(
+        mean_entropy, result["n_clusters"], result["n_subsampled"], n_classes, beta
+    )
+    timings = result["timings"]
+    row = {
+        "run": run,
+        **{k: _param_value(v) for k, v in params.items()},
+        "n_tiles": result["n_tiles"],
+        "n_subsampled": result["n_subsampled"],
+        "n_clusters": result["n_clusters"],
+        "n_classes": n_classes,
+        "mean_entropy": round(mean_entropy, 6),
+        "homogeneity": round(homogeneity, 6),
+        "count_factor": round(count_factor, 6),
+        "score": round(score, 6),
+        "ari": round(float(adjusted_rand_score(labels, full_ids)), 6),
+        "nmi": round(float(normalized_mutual_info_score(labels, full_ids)), 6),
+        "t_downsample": round(timings["downsample"], 4),
+        "t_graph": round(timings["graph"], 4),
+        "t_cluster": round(timings["cluster"], 4),
+        "t_assign": round(timings["assign"], 4),
+        "t_merge": round(timings["merge"], 4),
+        "t_tile": round(timings["tile"], 4),
+        "t_total": round(time.perf_counter() - t_start, 4),
+        "error": "",
+    }
+    return row, full_ids
+
+
+# Per-worker cloud cache for the multiprocessing pool (initializer runs once
+# per worker process, so the LAS is not re-read for every grid combination).
+_WORKER_STATE: dict = {}
+
+
+def _init_worker(cloud_path: str, label_dim: str) -> None:
+    features, feature_names, points = headless.load_point_cloud(cloud_path)
+    labels = headless.load_label_dim(cloud_path, label_dim)
+    _WORKER_STATE.update(
+        features=features,
+        feature_names=feature_names,
+        points=points,
+        labels=labels,
+        n_classes=int(len(np.unique(labels))),
+    )
+
+
+def _run_combo_worker(job: tuple) -> tuple[int, dict, object]:
+    """Pool worker: run one combo, catching failures so one bad combo does
+    not kill the whole grid. Returns (run index, row, full_ids or None)."""
+    run, params, seed, beta = job
+    try:
+        row, full_ids = _compute_row(
+            run, params, seed, beta,
+            _WORKER_STATE["points"], _WORKER_STATE["features"],
+            _WORKER_STATE["feature_names"], _WORKER_STATE["labels"],
+            _WORKER_STATE["n_classes"],
+        )
+        return run, row, full_ids
+    except Exception as e:  # noqa: BLE001 - reported in the CSV row
+        row = {
+            "run": run,
+            **{k: _param_value(v) for k, v in params.items()},
+            "n_classes": _WORKER_STATE["n_classes"],
+            "score": None,
+            "error": f"{type(e).__name__}: {e}",
+        }
+        return run, row, None
+
+
+def _load_existing_rows(out_path: str, keys: list[str]) -> list[dict]:
+    """Rows from a previous run at --out (for --resume), with numeric fields
+    converted back to numbers. Returns [] when there is no previous file."""
+    if not os.path.exists(out_path):
+        return []
+    rows = []
+    with open(out_path, newline="") as f:
+        for row in csv.DictReader(f):
+            row["run"] = int(row["run"])
+            try:
+                row["score"] = float(row["score"])
+            except (TypeError, ValueError):
+                row["score"] = None
+            rows.append(row)
+    return rows
+
+
+def _param_tuple(row: dict, keys: list[str]) -> tuple:
+    return tuple(row.get(k, "") for k in keys)
+
+
+def _parse_param(raw: str):
+    """Inverse of _param_value: turn a CSV cell back into a grid value."""
+    if raw[:1] in ("[", "{", "n"):
+        return json.loads(raw)
+    try:
+        return int(raw)
+    except ValueError:
+        try:
+            return float(raw)
+        except ValueError:
+            return raw
+
+
 def run_grid(
-    cloud_path: str, label_dim: str, grid: dict, seed: int, beta: float
-) -> list[tuple[dict, np.ndarray]]:
+    cloud_path: str,
+    label_dim: str,
+    grid: dict,
+    seed: int,
+    beta: float,
+    jobs: int = 1,
+    resume: bool = False,
+    out_path: str = "",
+) -> list[tuple[dict, object]]:
     """Run every grid combination headless and return one (result row,
-    full-cloud cluster ids) pair per combination, unsorted."""
+    full-cloud cluster ids) pair per combination, unsorted. With jobs > 1
+    the combinations run in a multiprocessing pool; results are identical to
+    the serial run because every combo is seeded independently."""
     features, feature_names, points = headless.load_point_cloud(cloud_path)
     labels = headless.load_label_dim(cloud_path, label_dim)
     n_classes = int(len(np.unique(labels)))
@@ -111,49 +267,54 @@ def run_grid(
 
     keys = list(grid.keys())
     combos = list(itertools.product(*(grid[k] for k in keys)))
-    rows = []
-    for i, combo in enumerate(combos):
-        params = dict(zip(keys, combo))
-        t_start = time.perf_counter()
-        result = headless.run_tiled_pipeline(points, features, feature_names, params, seed)
-        full_ids = result["full_ids"]
+    previous = _load_existing_rows(out_path, keys) if resume else []
+    # Key results by param tuple, not run index: run indices are relative to
+    # the current grid, so a resumed row from a smaller grid would otherwise
+    # collide with an unrelated new combo.
+    results: dict[tuple, tuple[dict, object]] = {
+        _param_tuple(r, keys): (r, None) for r in previous
+    }
+    done = set(results)
+    todo = [
+        (i, dict(zip(keys, combo)), tuple(_param_value(v) for v in combo))
+        for i, combo in enumerate(combos)
+        if tuple(_param_value(v) for v in combo) not in done
+    ]
+    print(
+        f"Grid has {len(combos)} combinations, {len(todo)} to run "
+        f"(jobs={jobs}, {len(previous)} resumed)",
+        file=sys.stderr,
+    )
+    if jobs > 1 and len(todo) > 1:
+        from multiprocessing import Pool
 
-        _, mean_entropy = headless.conditional_entropies(labels, full_ids)
-        n_clusters = result["n_clusters"]
-        n_subsampled = result["n_subsampled"]
-        score, homogeneity, count_factor = headless.grid_score(
-            mean_entropy, n_clusters, n_subsampled, n_classes, beta
-        )
-        timings = result["timings"]
-        row = {
-            "run": i,
-            **{k: json.dumps(v) if isinstance(v, (list, dict)) or v is None else v for k, v in params.items()},
-            "n_tiles": result["n_tiles"],
-            "n_subsampled": n_subsampled,
-            "n_clusters": n_clusters,
-            "n_classes": n_classes,
-            "mean_entropy": round(mean_entropy, 6),
-            "homogeneity": round(homogeneity, 6),
-            "count_factor": round(count_factor, 6),
-            "score": round(score, 6),
-            "ari": round(float(adjusted_rand_score(labels, full_ids)), 6),
-            "nmi": round(float(normalized_mutual_info_score(labels, full_ids)), 6),
-            "t_downsample": round(timings["downsample"], 4),
-            "t_graph": round(timings["graph"], 4),
-            "t_cluster": round(timings["cluster"], 4),
-            "t_assign": round(timings["assign"], 4),
-            "t_merge": round(timings["merge"], 4),
-            "t_tile": round(timings["tile"], 4),
-            "t_total": round(time.perf_counter() - t_start, 4),
-        }
-        rows.append((row, full_ids))
-        print(
-            f"[{i + 1}/{len(combos)}] score={row['score']} "
-            f"clusters={n_clusters} entropy={row['mean_entropy']} "
-            f"ari={row['ari']} nmi={row['nmi']}",
-            file=sys.stderr,
-        )
-    return rows
+        with Pool(
+            processes=jobs, initializer=_init_worker, initargs=(cloud_path, label_dim)
+        ) as pool:
+            jobs_list = [(i, params, seed, beta) for i, params, _ in todo]
+            for done_i, (run, row, full_ids) in enumerate(
+                pool.imap_unordered(_run_combo_worker, jobs_list), start=1
+            ):
+                params = dict(zip(keys, combos[run]))
+                results[tuple(_param_value(params[k]) for k in keys)] = (row, full_ids)
+                print(
+                    f"[{done_i}/{len(todo)}] run={run} score={row.get('score')} "
+                    f"error={row.get('error') or '-'}".rstrip(),
+                    file=sys.stderr,
+                )
+    else:
+        for done_i, (i, params, key) in enumerate(todo, start=1):
+            row, full_ids = _compute_row(
+                i, params, seed, beta, points, features, feature_names, labels, n_classes
+            )
+            results[key] = (row, full_ids)
+            print(
+                f"[{done_i}/{len(todo)}] run={i} score={row['score']} "
+                f"clusters={row['n_clusters']} entropy={row['mean_entropy']} "
+                f"ari={row['ari']} nmi={row['nmi']}",
+                file=sys.stderr,
+            )
+    return list(results.values())
 
 
 def main() -> int:
@@ -180,11 +341,29 @@ def main() -> int:
         default=None,
         help="Optional output LAS/LAZ with the best run's cluster ids as an extra dim",
     )
+    parser.add_argument(
+        "--jobs",
+        type=int,
+        default=1,
+        help="Worker processes for the grid (default: 1 = serial). Results are "
+        "identical for any jobs value because each combo is seeded independently.",
+    )
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="Skip combinations already present in --out (requires a previous run)",
+    )
     args = parser.parse_args()
+    if args.jobs < 1:
+        parser.error("--jobs must be >= 1")
 
     grid = load_grid(args.grid)
-    rows = run_grid(args.cloud, args.label_dim, grid, args.seed, args.beta)
-    rows.sort(key=lambda r: r[0]["score"], reverse=True)
+    rows = run_grid(
+        args.cloud, args.label_dim, grid, args.seed, args.beta,
+        jobs=args.jobs, resume=args.resume, out_path=args.out,
+    )
+    # Errors sort last; otherwise score desc, run index asc for stable ties.
+    rows.sort(key=lambda r: (r[0]["score"] is None, -(r[0]["score"] or 0.0), r[0]["run"]))
 
     with open(args.out, "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=_CSV_FIELDS)
@@ -193,8 +372,23 @@ def main() -> int:
             writer.writerow(row)
     print(f"Wrote {len(rows)} rows to {args.out}", file=sys.stderr)
 
+    ok_rows = [r for r in rows if r[0]["score"] is not None]
     if args.best_labeled:
-        best_row, best_ids = rows[0]
+        if not ok_rows:
+            print("No successful run; skipping --best-labeled export", file=sys.stderr)
+            return 1
+        best_row, best_ids = ok_rows[0]
+        if best_ids is None:
+            # Best combo came from a resumed previous run; re-run it serially
+            # to recover its cluster ids for the export.
+            keys = list(grid.keys())
+            params = {k: _parse_param(best_row[k]) for k in keys}
+            features, feature_names, points = headless.load_point_cloud(args.cloud)
+            labels = headless.load_label_dim(args.cloud, args.label_dim)
+            _, best_ids = _compute_row(
+                best_row["run"], params, args.seed, args.beta, points, features,
+                feature_names, labels, int(len(np.unique(labels))),
+            )
         headless.export_cluster_ids_las(args.cloud, args.best_labeled, best_ids)
         print(
             f"Best run {best_row['run']} (score={best_row['score']}) cluster ids "

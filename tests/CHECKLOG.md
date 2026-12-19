@@ -344,3 +344,14 @@ new `environment.yml` on linux-64. No display server on this machine; GUI checks
   cluster list. Regression tests: tile_size=1.0 on the 450-pt blob cloud (77 tiles,
   all points assigned, no crash) and empty-cluster assignment. All 13 test scripts
   exit 0, py_compile clean, app_settings.json untouched.
+- 2026-12-19 — Multiprocessing added to grid_search.py (combo-level pool, serial by
+  default): --jobs N runs grid combinations in a multiprocessing Pool with a per-worker
+  cloud-cache initializer; BLAS thread env vars are set to 1 before numpy import when
+  --jobs > 1 to avoid N x cores oversubscription. Results are bit-identical to serial
+  because each combo is seeded independently (verified: --jobs 2 vs serial CSVs match
+  on score/n_clusters/ari for all 8 combos). --resume skips combos already in --out and
+  keeps their rows (keyed by param tuple, not run index — run indices are grid-relative
+  and a resumed row from a smaller grid collided with an unrelated combo; caught by
+  test). Failing combos produce an error row (sorted last) instead of killing the
+  pool (tested with an invalid subsampling method, --jobs 2). All 13 test scripts
+  exit 0, py_compile clean, app_settings.json untouched.

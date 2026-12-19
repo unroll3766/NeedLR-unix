@@ -239,6 +239,90 @@ def check_cli_end_to_end(tmp: str, las_path: str) -> None:
     print("ok: CLI end-to-end (8 combos incl. tiled, sorted CSV, metrics, best-combo LAS export)")
 
 
+def check_parallel_and_resume(tmp: str, las_path: str) -> None:
+    grid = {
+        "subsampling": ["bucket_fps_kdline_medium", "random"],
+        "subsample_size": [64],
+        "superpoint_graph": ["knn"],
+        "knn": [8],
+        "community_detection": ["louvain", "label_propagation"],
+        "cluster_dims": [["x", "y", "z"]],
+        "cluster_dim_weights": [{}],
+        "tile_size": [None, 30.0],
+    }
+    grid_path = os.path.join(tmp, "grid2.json")
+    with open(grid_path, "w") as f:
+        json.dump(grid, f)
+
+    def run_cli(out_csv, extra):
+        cmd = [
+            ENV_PYTHON, os.path.join(REPO, "grid_search.py"),
+            "--cloud", las_path, "--label-dim", "classification",
+            "--grid", grid_path, "--seed", "42", "--out", out_csv, *extra,
+        ]
+        proc = subprocess.run(cmd, capture_output=True, text=True, cwd=tmp)
+        assert proc.returncode == 0, proc.stderr
+        with open(out_csv) as f:
+            return list(csv.DictReader(f))
+
+    serial = run_cli(os.path.join(tmp, "serial.csv"), [])
+    parallel = run_cli(os.path.join(tmp, "par.csv"), ["--jobs", "2"])
+    assert len(serial) == len(parallel) == 8
+    # Parallel results must be identical to serial (fixed per-combo seeds).
+    key = lambda r: tuple(r[k] for k in ("subsampling", "community_detection", "tile_size"))
+    sm = {key(r): r for r in serial}
+    pm = {key(r): r for r in parallel}
+    for k in sm:
+        assert sm[k]["score"] == pm[k]["score"], (k, sm[k]["score"], pm[k]["score"])
+        assert sm[k]["n_clusters"] == pm[k]["n_clusters"]
+        assert sm[k]["ari"] == pm[k]["ari"]
+    print("ok: --jobs 2 gives identical results to serial (deterministic seeds)")
+
+    # Resume: run a 2-combo grid, then resume the full 8-combo grid on that CSV.
+    small = {k: v[:1] for k, v in grid.items()}
+    small["subsampling"] = ["random"]
+    small_path = os.path.join(tmp, "grid_small.json")
+    with open(small_path, "w") as f:
+        json.dump(small, f)
+    resume_csv = os.path.join(tmp, "resume.csv")
+    cmd = [
+        ENV_PYTHON, os.path.join(REPO, "grid_search.py"), "--cloud", las_path,
+        "--label-dim", "classification", "--grid", small_path, "--seed", "42",
+        "--out", resume_csv,
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, cwd=tmp)
+    assert proc.returncode == 0, proc.stderr
+    resumed = run_cli(resume_csv, ["--grid", grid_path, "--resume"])
+    assert len(resumed) == 8, f"resume must keep previous rows + new ones, got {len(resumed)}"
+    for r in resumed:
+        assert key(r) in sm
+        assert r["score"] == sm[key(r)]["score"]
+    print("ok: --resume keeps previous rows and skips done combos")
+
+    # Error handling: one invalid combo must not kill the grid.
+    bad = dict(grid)
+    bad["subsampling"] = ["not_a_method", "random"]
+    bad_path = os.path.join(tmp, "grid_bad.json")
+    with open(bad_path, "w") as f:
+        json.dump(bad, f)
+    out_bad = os.path.join(tmp, "bad.csv")
+    proc = subprocess.run(
+        [ENV_PYTHON, os.path.join(REPO, "grid_search.py"), "--cloud", las_path,
+         "--label-dim", "classification", "--grid", bad_path, "--seed", "42",
+         "--out", out_bad, "--jobs", "2"],
+        capture_output=True, text=True, cwd=tmp,
+    )
+    assert proc.returncode == 0, proc.stderr
+    with open(out_bad) as f:
+        bad_rows = list(csv.DictReader(f))
+    errs = [r for r in bad_rows if r["error"]]
+    oks = [r for r in bad_rows if not r["error"]]
+    assert len(errs) == 4 and len(oks) == 4, (len(errs), len(oks))
+    assert all(r["score"] == "" for r in errs), "error rows must sort last with empty score"
+    assert all(float(r["score"]) >= 0 for r in oks)
+    print("ok: failing combo produces an error row without killing the grid")
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         las_path = os.path.join(tmp, "cloud.las")
@@ -250,6 +334,7 @@ def main() -> int:
         check_pipeline_determinism(tmp, points)
         check_tiling(tmp, points)
         check_cli_end_to_end(tmp, las_path)
+        check_parallel_and_resume(tmp, las_path)
     print("all grid-search checks passed")
     return 0
 
