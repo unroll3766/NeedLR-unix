@@ -43,10 +43,13 @@ _GRID_DEFAULTS = {
     "community_detection": ["label_propagation"],
     "cluster_dims": [["x", "y", "z"]],
     "cluster_dim_weights": [{}],
+    "tile_size": [None],
 }
 
 _CSV_FIELDS = [
     "run",
+    "tile_size",
+    "n_tiles",
     "subsampling",
     "subsample_size",
     "superpoint_graph",
@@ -67,6 +70,8 @@ _CSV_FIELDS = [
     "t_graph",
     "t_cluster",
     "t_assign",
+    "t_merge",
+    "t_tile",
     "t_total",
 ]
 
@@ -110,22 +115,20 @@ def run_grid(
     for i, combo in enumerate(combos):
         params = dict(zip(keys, combo))
         t_start = time.perf_counter()
-        result = headless.run_pipeline(points, features, feature_names, params, seed)
-        t0 = time.perf_counter()
-        full_ids = headless.assign_clusters_to_full(
-            points, points[result["sampled_indices"]], result["clusters"]
-        )
-        t_assign = time.perf_counter() - t0
+        result = headless.run_tiled_pipeline(points, features, feature_names, params, seed)
+        full_ids = result["full_ids"]
 
         _, mean_entropy = headless.conditional_entropies(labels, full_ids)
-        n_clusters = len(result["clusters"])
-        n_subsampled = len(result["sampled_indices"])
+        n_clusters = result["n_clusters"]
+        n_subsampled = result["n_subsampled"]
         score, homogeneity, count_factor = headless.grid_score(
             mean_entropy, n_clusters, n_subsampled, n_classes, beta
         )
+        timings = result["timings"]
         row = {
             "run": i,
-            **{k: json.dumps(v) if isinstance(v, (list, dict)) else v for k, v in params.items()},
+            **{k: json.dumps(v) if isinstance(v, (list, dict)) or v is None else v for k, v in params.items()},
+            "n_tiles": result["n_tiles"],
             "n_subsampled": n_subsampled,
             "n_clusters": n_clusters,
             "n_classes": n_classes,
@@ -135,10 +138,12 @@ def run_grid(
             "score": round(score, 6),
             "ari": round(float(adjusted_rand_score(labels, full_ids)), 6),
             "nmi": round(float(normalized_mutual_info_score(labels, full_ids)), 6),
-            "t_downsample": round(result["timings"]["downsample"], 4),
-            "t_graph": round(result["timings"]["graph"], 4),
-            "t_cluster": round(result["timings"]["cluster"], 4),
-            "t_assign": round(t_assign, 4),
+            "t_downsample": round(timings["downsample"], 4),
+            "t_graph": round(timings["graph"], 4),
+            "t_cluster": round(timings["cluster"], 4),
+            "t_assign": round(timings["assign"], 4),
+            "t_merge": round(timings["merge"], 4),
+            "t_tile": round(timings["tile"], 4),
             "t_total": round(time.perf_counter() - t_start, 4),
         }
         rows.append((row, full_ids))

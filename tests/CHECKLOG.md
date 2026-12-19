@@ -321,3 +321,15 @@ new `environment.yml` on linux-64. No display server on this machine; GUI checks
   deliberately omitted for runtime). Verified by running grid_search.py end-to-end on a
   synthetic 3-blob LAS with an intensity dim: 32 CSV rows sorted by score desc, top score
   147.09 (~e^5, pure clusters), best-combo LAS export with needlr_cluster extra dim OK.
+- 2026-12-19 — Tiling (subdivision) added to the headless grid search, per agreed design
+  (plain XY grid, tile_size as a grid key, per-tile seed = seed + tile_index):
+  headless.tile_indices partitions the cloud into non-empty XY cells;
+  headless.run_tiled_pipeline runs run_pipeline per tile, assigns clusters to the
+  tile's original points, and merges with a running cluster-id offset (P_i_C_j scheme);
+  stage timings sum across tiles with new t_tile/t_assign/t_merge columns, CSV gains
+  tile_size/n_tiles. tile_size null reproduces the untiled path exactly (tested).
+  conditional_entropies fixed to not index by raw id (a -1 unassigned id would have
+  wrapped to the last slot). Tests: partition property, per-tile determinism, untiled
+  equivalence, 8-combo CLI run incl. tiled rows (n_tiles > 1, summed n_subsampled).
+  Example grid gains "tile_size": [null, 50.0]. All 13 test scripts exit 0, py_compile
+  clean, app_settings.json untouched.

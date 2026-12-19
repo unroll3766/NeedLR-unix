@@ -138,6 +138,42 @@ def check_pipeline_determinism(tmp: str, points: np.ndarray) -> None:
     print("ok: headless pipeline determinism with fixed seed (random subsampling + louvain)")
 
 
+def check_tiling(tmp: str, points: np.ndarray) -> None:
+    rng = np.random.default_rng(3)
+    cloud = rng.uniform(0, 100, size=(500, 3))
+    tiles = headless.tile_indices(cloud, 25.0)
+    assert sum(len(t) for t in tiles) == 500, "tiles must partition the cloud"
+    assert len(np.concatenate(tiles)) == len(np.unique(np.concatenate(tiles))), "no point in two tiles"
+    assert len(headless.tile_indices(cloud, None)) == 1, "tile_size None -> single tile"
+    assert len(headless.tile_indices(cloud, 0)) == 1
+
+    las_path = os.path.join(tmp, "cloud.las")
+    features, names, pts = headless.load_point_cloud(las_path)
+    params = {
+        "subsampling": "random",
+        "subsample_size": 64,
+        "superpoint_graph": "knn",
+        "knn": 8,
+        "community_detection": "louvain",
+        "cluster_dims": ["x", "y", "z"],
+        "cluster_dim_weights": {},
+        "tile_size": 30.0,
+    }
+    r1 = headless.run_tiled_pipeline(pts, features, names, params, seed=42)
+    r2 = headless.run_tiled_pipeline(pts, features, names, params, seed=42)
+    assert np.array_equal(r1["full_ids"], r2["full_ids"]), "tiled run must be seed-deterministic"
+    assert r1["n_tiles"] > 1 and (r1["full_ids"] >= 0).all(), "every point assigned a cluster"
+    assert r1["n_clusters"] == len(np.unique(r1["full_ids"]))
+    assert set(r1["timings"]) == {"downsample", "graph", "cluster", "assign", "tile", "merge"}
+    # tile_size None must be exactly the untiled path (single tile, seed+0 == seed).
+    params["tile_size"] = None
+    rt = headless.run_tiled_pipeline(pts, features, names, params, seed=42)
+    ru = headless.run_pipeline(pts, features, names, params, seed=42)
+    ru_ids = headless.assign_clusters_to_full(pts, pts[ru["sampled_indices"]], ru["clusters"])
+    assert np.array_equal(rt["full_ids"], ru_ids) and rt["n_tiles"] == 1
+    print("ok: tiling partitions cloud, per-tile seeds deterministic, untiled path unchanged")
+
+
 def check_cli_end_to_end(tmp: str, las_path: str) -> None:
     grid = {
         "subsampling": ["bucket_fps_kdline_medium", "random"],
@@ -147,6 +183,7 @@ def check_cli_end_to_end(tmp: str, las_path: str) -> None:
         "community_detection": ["louvain", "label_propagation"],
         "cluster_dims": [["x", "y", "z"]],
         "cluster_dim_weights": [{}],
+        "tile_size": [None, 30.0],
     }
     grid_path = os.path.join(tmp, "grid.json")
     with open(grid_path, "w") as f:
@@ -167,16 +204,24 @@ def check_cli_end_to_end(tmp: str, las_path: str) -> None:
     assert proc.returncode == 0, proc.stderr
     with open(out_csv) as f:
         rows = list(csv.DictReader(f))
-    assert len(rows) == 4, f"expected 4 grid rows, got {len(rows)}"
+    assert len(rows) == 8, f"expected 8 grid rows, got {len(rows)}"
     scores = [float(r["score"]) for r in rows]
     assert scores == sorted(scores, reverse=True), "CSV must be sorted by score desc"
     for r in rows:
         assert 0.0 <= float(r["score"])
         assert int(r["n_classes"]) == 3
-        assert int(r["n_subsampled"]) == 128
+        if r["tile_size"] == "null":
+            assert int(r["n_subsampled"]) == 128
+        else:
+            # tiled: sum over tiles; each tile here is smaller than 128 points
+            assert 0 < int(r["n_subsampled"]) <= 450
         assert -1.0 <= float(r["ari"]) <= 1.0  # ARI may be negative
         assert 0.0 <= float(r["nmi"]) <= 1.0
-        for t in ("t_downsample", "t_graph", "t_cluster", "t_assign", "t_total"):
+        if r["tile_size"] == "null":
+            assert int(r["n_tiles"]) == 1
+        else:
+            assert float(r["tile_size"]) == 30.0 and int(r["n_tiles"]) > 1
+        for t in ("t_downsample", "t_graph", "t_cluster", "t_assign", "t_merge", "t_tile", "t_total"):
             assert float(r[t]) >= 0.0
     best = laspy.read(best_las)
     assert "needlr_cluster" in best.point_format.dimension_names
@@ -184,7 +229,7 @@ def check_cli_end_to_end(tmp: str, las_path: str) -> None:
     assert len(ids) == 450 and ids.min() >= 0 and ids.max() < int(rows[0]["n_clusters"])
     # Well-separated blobs should be found near-perfectly by at least one combo.
     assert max(scores) > 0 and float(rows[0]["ari"]) > 0.9, rows[0]
-    print("ok: CLI end-to-end (4 combos, sorted CSV, metrics, best-combo LAS export)")
+    print("ok: CLI end-to-end (8 combos incl. tiled, sorted CSV, metrics, best-combo LAS export)")
 
 
 def main() -> int:
@@ -196,6 +241,7 @@ def main() -> int:
         check_entropy_and_score()
         check_assign_clusters()
         check_pipeline_determinism(tmp, points)
+        check_tiling(tmp, points)
         check_cli_end_to_end(tmp, las_path)
     print("all grid-search checks passed")
     return 0

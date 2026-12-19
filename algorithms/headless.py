@@ -165,6 +165,85 @@ def run_pipeline(
     }
 
 
+def tile_indices(points: np.ndarray, tile_size: Optional[float]) -> list[np.ndarray]:
+    """Split a cloud into a uniform XY grid over its bounding box.
+
+    Returns one index array per non-empty cell; the cells partition the
+    points (every point appears in exactly one tile). tile_size None or <= 0
+    returns a single tile with all points.
+    """
+    if tile_size is None or tile_size <= 0 or len(points) == 0:
+        return [np.arange(len(points))]
+    mins = points[:, :2].min(axis=0)
+    cells = np.floor((points[:, :2] - mins) / tile_size).astype(np.int64)
+    _, inverse = np.unique(cells, axis=0, return_inverse=True)
+    tiles = []
+    for g in range(int(inverse.max()) + 1):
+        idx = np.nonzero(inverse == g)[0]
+        if len(idx):
+            tiles.append(idx)
+    return tiles
+
+
+def run_tiled_pipeline(
+    points: np.ndarray,
+    features: np.ndarray,
+    feature_names: list[str],
+    params: dict,
+    seed: int,
+) -> dict:
+    """Run the pipeline per tile and merge into full-cloud cluster ids.
+
+    Each tile runs run_pipeline with seed + tile_index (so every tile is
+    reproducible independent of tile count/order) and its clusters are
+    assigned to the tile's original points; global cluster id = running
+    offset + local id (the P_i_C_j scheme). Stage timings are summed across
+    tiles; tile and merge get their own columns.
+
+    Returns full_ids (int64 per original point, -1 if never assigned),
+    n_clusters, n_subsampled, n_tiles, and timings.
+    """
+    timings = {
+        "downsample": 0.0,
+        "graph": 0.0,
+        "cluster": 0.0,
+        "assign": 0.0,
+        "tile": 0.0,
+        "merge": 0.0,
+    }
+    t0 = time.perf_counter()
+    tiles = tile_indices(points, params.get("tile_size"))
+    timings["tile"] = time.perf_counter() - t0
+
+    full_ids = np.full(len(points), -1, dtype=np.int64)
+    offset = 0
+    n_subsampled = 0
+    for i, idx in enumerate(tiles):
+        sub_points = points[idx]
+        sub_features = features[idx]
+        result = run_pipeline(sub_points, sub_features, feature_names, params, seed + i)
+        t0 = time.perf_counter()
+        local_ids = assign_clusters_to_full(
+            sub_points, sub_points[result["sampled_indices"]], result["clusters"]
+        )
+        timings["assign"] += time.perf_counter() - t0
+        t0 = time.perf_counter()
+        full_ids[idx] = local_ids + offset
+        timings["merge"] += time.perf_counter() - t0
+        for k in ("downsample", "graph", "cluster"):
+            timings[k] += result["timings"][k]
+        offset += len(result["clusters"])
+        n_subsampled += len(result["sampled_indices"])
+
+    return {
+        "full_ids": full_ids,
+        "n_clusters": offset,
+        "n_subsampled": n_subsampled,
+        "n_tiles": len(tiles),
+        "timings": timings,
+    }
+
+
 def assign_clusters_to_full(
     original_points: np.ndarray,
     sampled_points: np.ndarray,
@@ -197,14 +276,15 @@ def conditional_entropies(
     """
     labels = np.asarray(labels)
     cluster_ids = np.asarray(cluster_ids)
-    entropies = np.zeros(len(np.unique(cluster_ids)))
+    unique_ids = np.unique(cluster_ids)
+    entropies = np.zeros(len(unique_ids))
     total = 0.0
-    for cid in np.unique(cluster_ids):
+    for i, cid in enumerate(unique_ids):
         mask = cluster_ids == cid
         _, counts = np.unique(labels[mask], return_counts=True)
         p = counts / counts.sum()
-        entropies[cid] = float(-np.sum(p * np.log(p)))
-        total += mask.sum() * entropies[cid]
+        entropies[i] = float(-np.sum(p * np.log(p)))
+        total += mask.sum() * entropies[i]
     mean_entropy = float(total / len(labels)) if len(labels) else 0.0
     return entropies, mean_entropy
 
