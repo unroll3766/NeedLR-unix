@@ -364,3 +364,4 @@ new `environment.yml` on linux-64. No display server on this machine; GUI checks
   Known behavior, accepted: duplicate values within one grid list collapse to one row
   (same param tuple). All 13 test scripts exit 0, py_compile clean, app_settings.json
   untouched.
+- 2026-12-19 — README documents the headless grid search (usage, grid JSON keys/valid values, scoring formula, CSV columns, tiling, --jobs/--resume, --best-labeled); claims cross-checked against code (method/algorithm names, grid keys, CSV columns) programmatically. Commit a581754.

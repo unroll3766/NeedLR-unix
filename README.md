@@ -76,6 +76,40 @@ Platform notes:
   - `label_map`: Maps each label string to a stable integer id (1..127, unlabeled is -1), used when exporting labels into an int8 extra dimension.
   - `clusters`: Each cluster includes a `cluster` key, a `label` key (user-assigned annotation, any string), and a `points` key with the (downsampled) coordinates (x, y, z) of each point in the cluster.
 
+### Headless Grid Search
+
+`grid_search.py` runs NeedLR without the GUI to find the parameterization that best matches a labelled point cloud. It sweeps a grid of pipeline parameters, runs each combination with a fixed seed, maps the clusters back onto the full cloud, and scores them against a ground-truth LAS label dimension. Use it to answer questions like "which features should we cluster on, how much should we subsample, and which clustering strategy fits this cloud?"
+
+```bash
+python grid_search.py --cloud scene.las --label-dim classification \
+    --grid examples/grid_example.json --seed 42 --out results.csv \
+    --best-labeled best.las --jobs 8
+```
+
+- `--cloud`: labelled `.las`/`.laz` file. `--label-dim`: the LAS dimension holding the ground-truth classes (any standard or extra dimension, e.g. `classification`, `semantic`).
+- `--grid`: JSON object mapping each parameter to a **list of values**; the run covers the cartesian product. See `examples/grid_example.json`. Recognized keys and values:
+  - `subsampling`: `random`, `vanilla_fps`, `fps_npdu`, `fps_npdu_kdtree`, `bucket_fps_kdline_small`, `bucket_fps_kdline_medium`, `bucket_fps_kdline_large`
+  - `subsample_size`: integer target sample count
+  - `superpoint_graph`: `knn`, `mst` (MST is O(n^2) in the sample size — keep sizes small)
+  - `knn`: integer k (only used with `knn`)
+  - `community_detection`: `label_propagation`, `async_lpa`, `louvain`, `modularity`, `kernighan_lin`, `girvan_newman` (Girvan-Newman is slow — keep sizes small)
+  - `cluster_dims`: list of lists of LAS dimension names to cluster on, e.g. `[["x","y","z"], ["x","y","z","intensity"]]`
+  - `cluster_dim_weights`: list of objects with per-dimension weights, e.g. `[{}, {"intensity": 0.5}]` (an independent grid axis: every weights dict combines with every `cluster_dims` entry)
+  - `tile_size`: list of XY cell sizes in cloud units, or `null` for the whole cloud, e.g. `[null, 50.0]`. Tiled runs cluster each cell independently and merge with globally unique cluster ids.
+- `--seed`: fixed seed (default 42). Every combination is seeded independently, so results are fully reproducible and identical for any `--jobs` value.
+- `--jobs`: worker processes for the grid (default 1 = serial). BLAS threads are capped to 1 per worker automatically.
+- `--resume`: skip combinations already present in `--out` and keep their rows (useful to extend a grid incrementally).
+- `--out`: CSV output, one row per combination, sorted by score descending. Columns include all parameters, `n_tiles`, `n_clusters`, `n_classes`, `mean_entropy`, `homogeneity`, `count_factor`, `score`, `ari`, `nmi`, per-stage timings (`t_downsample`, `t_graph`, `t_cluster`, `t_assign`, `t_merge`, `t_tile`, `t_total`), and `error` (rows that failed sort last).
+- `--best-labeled`: optional; writes a copy of the input cloud with the best run's per-point cluster ids in an int32 extra dimension `needlr_cluster`, ready to open in the GUI.
+
+**Scoring.** Each run's clusters are assigned to every original point by nearest sampled neighbour, then scored against `--label-dim`. With C = cluster count, K = number of distinct labels, N = subsampled point count, and H = size-weighted mean conditional entropy H(label | cluster) normalized by log K:
+
+```
+score = exp(beta * (1 - H)) * (1 - (C - K) / (N - K))
+```
+
+The exponential factor rewards cluster homogeneity; the linear factor penalizes cluster count (annotation effort), from 1 at the ideal C = K down to 0 at C = N. `--beta` (default 5.0) tunes the homogeneity sharpness. `ari` and `nmi` are logged alongside as independent cross-checks. Note that a perfectly pure run scores e^beta, not 1 — only the ranking matters.
+
 ## Algorithms
 
 ### Downsampling Algorithms
