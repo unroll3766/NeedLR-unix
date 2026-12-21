@@ -461,3 +461,17 @@ new `environment.yml` on linux-64. No display server on this machine; GUI checks
   parallel CLI stderr contains the pool line and shared=True worker lines;
   serial==parallel CSV equality and --best-labeled parity still pass; all 14
   test scripts exit 0, py_compile clean, app_settings.json untouched.
+- 2026-12-19 — User-reported error rows on the OOD server (subsample_size=1024,
+  knn=16, tile_size=1 -> "n_pts should be >= n samples"): root cause is that the
+  CUDA fpsample package RAISES when num_samples > len(points), while the numpy
+  fallbacks silently return all points -- so the error only appears on GPU machines,
+  and only for tiles smaller than subsample_size. Fix: new _clamp_num_samples in
+  algorithms/downsampling.py, applied at the top of all 5 fpsample-backed wrappers
+  (vanilla_fps, fps_npdu, fps_npdu_kdtree, kdtree_fps, bucket_fps_kdline); clamped
+  behavior is identical to what the fallbacks already did, so results on
+  no-CUDA machines are unchanged and CUDA/fallback paths now agree. Tests:
+  check_fps_fallbacks.py drives all wrappers with a fake fpsample that raises on
+  num_samples > n (asserts full-cloud indices returned); check_grid_search.py adds
+  check_tiled_subsample_clamp running run_tiled_pipeline with tile_size=1.0,
+  subsample_size=1024, knn=16 through the fake CUDA path (n_subsampled == N, no
+  error). All 14 test scripts exit 0, py_compile clean, app_settings.json untouched.

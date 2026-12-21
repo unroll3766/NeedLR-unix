@@ -25,6 +25,16 @@ def _load_fpsample():
     return _FPSAMPLE
 
 
+def _clamp_num_samples(points: np.ndarray, num_samples: int) -> int:
+    """Clamp num_samples to the cloud size.
+
+    The CUDA fpsample package raises "n_pts should be >= n samples" when
+    num_samples > len(points); the numpy fallbacks already return all points
+    in that case, so clamping keeps both paths consistent.
+    """
+    return min(num_samples, len(points))
+
+
 def _warn_fallback(method_name: str) -> None:
     """Print a one-time notice that the numpy fallback is being used."""
     global _FALLBACK_WARNED
@@ -133,6 +143,7 @@ def vanilla_fps(
     Returns:
     np.ndarray: The sampled points (or indices).
     """
+    num_samples = _clamp_num_samples(points, num_samples)
     fpsample = _load_fpsample()
     if fpsample is not None:
         indices = fpsample.fps_sampling(points, num_samples)
@@ -163,6 +174,7 @@ def fps_npdu(
     Returns:
     np.ndarray: The sampled points (or indices).
     """
+    num_samples = _clamp_num_samples(points, num_samples)
     fpsample = _load_fpsample()
     if fpsample is not None:
         if k is not None:
@@ -195,6 +207,7 @@ def fps_npdu_kdtree(
     Returns:
     np.ndarray: The sampled points (or indices).
     """
+    num_samples = _clamp_num_samples(points, num_samples)
     fpsample = _load_fpsample()
     if fpsample is not None:
         if k is not None:
@@ -227,6 +240,7 @@ def kdtree_fps(
     Returns:
     np.ndarray: The sampled points (or indices).
     """
+    num_samples = _clamp_num_samples(points, num_samples)
     fpsample = _load_fpsample()
     if fpsample is not None:
         indices = fpsample.bucket_fps_kdtree_sampling(points, num_samples)
@@ -256,6 +270,7 @@ def bucket_fps_kdline(
     Returns:
     np.ndarray: The sampled points (or indices).
     """
+    num_samples = _clamp_num_samples(points, num_samples)
     fpsample = _load_fpsample()
     if fpsample is not None:
         indices = fpsample.bucket_fps_kdline_sampling(points, num_samples, h=h)

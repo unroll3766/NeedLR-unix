@@ -484,6 +484,41 @@ def check_serial_error_rows_and_empty_cloud(tmp: str, las_path: str) -> None:
     print("ok: empty cloud exits nonzero with a clear error")
 
 
+def check_tiled_subsample_clamp(las_path: str) -> None:
+    """tile_size=1.0 + subsample_size=1024 + knn k=16 (user-reported error):
+    with CUDA fpsample present, small tiles made wrappers raise
+    "n_pts should be >= n samples". Simulate that with a fake fpsample and
+    require the clamp to kick in instead of an error row."""
+    import algorithms.downsampling as ds
+
+    class _FakeFpsample:
+        def __getattr__(self, name):
+            def _sampling(points, num_samples, **kw):
+                if len(points) < num_samples:
+                    raise ValueError("n_pts should be >= n samples")
+                return np.arange(num_samples)
+
+            return _sampling
+
+    features, names, points = headless.load_point_cloud(las_path)
+    params = {
+        "subsampling": "bucket_fps_kdline_medium", "subsample_size": 1024,
+        "superpoint_graph": "knn", "knn": 16,
+        "community_detection": "louvain",
+        "cluster_dims": ["x", "y", "z"], "cluster_dim_weights": {},
+        "tile_size": 1.0,
+    }
+    real = ds._load_fpsample
+    ds._load_fpsample = lambda: _FakeFpsample()
+    try:
+        r = headless.run_tiled_pipeline(points, features, names, params, seed=1)
+    finally:
+        ds._load_fpsample = real
+    assert r["n_tiles"] > 1 and r["n_subsampled"] == len(points), (
+        r["n_tiles"], r["n_subsampled"], len(points))
+    print("ok: tiled run with subsample_size > tile size clamps instead of erroring")
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         las_path = os.path.join(tmp, "cloud.las")
@@ -499,6 +534,7 @@ def main() -> int:
         check_jobs_argv_parsing()
         check_parallel_and_resume(tmp, las_path)
         check_serial_error_rows_and_empty_cloud(tmp, las_path)
+        check_tiled_subsample_clamp(las_path)
     print("all grid-search checks passed")
     return 0
 

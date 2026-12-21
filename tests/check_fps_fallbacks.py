@@ -56,4 +56,34 @@ assert out.min() >= 0 and out.max() < len(big)
 assert len(set(out.tolist())) == 2048
 print(f"200k-point cloud -> 2048 samples via kdtree fallback in {dt:.2f}s")
 
+# Clamp regression: with CUDA fpsample present, wrappers must clamp
+# num_samples to len(points) instead of letting fpsample raise
+# "n_pts should be >= n samples" (hits small tiles in grid search).
+import algorithms.downsampling as ds
+
+
+class _FakeFpsample:
+    def __getattr__(self, name):
+        def _sampling(points, num_samples, **kw):
+            if len(points) < num_samples:
+                raise ValueError("n_pts should be >= n samples")
+            return np.arange(num_samples)
+
+        return _sampling
+
+
+_real_loader = ds._load_fpsample
+ds._load_fpsample = lambda: _FakeFpsample()
+try:
+    small = rng.random((50, 3))
+    for fn in (ds.vanilla_fps, ds.fps_npdu, ds.fps_npdu_kdtree, ds.kdtree_fps):
+        idx = fn(small, 1024, return_indices=True)
+        assert np.array_equal(idx, np.arange(50)), fn.__name__
+    for h in (4, 7, 9):
+        idx = ds.bucket_fps_kdline(small, 1024, h=h, return_indices=True)
+        assert np.array_equal(idx, np.arange(50)), f"bucket_fps_kdline h={h}"
+finally:
+    ds._load_fpsample = _real_loader
+print("ok: all fpsample-backed wrappers clamp num_samples > n to the full cloud")
+
 print("FPS FALLBACK CORRECTNESS: ALL PASSED")
