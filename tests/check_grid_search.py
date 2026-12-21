@@ -369,6 +369,10 @@ def check_parallel_and_resume(tmp: str, las_path: str) -> None:
     assert proc.returncode == 0, proc.stderr
     starts = [l for l in proc.stderr.splitlines() if l.startswith("[start] run=")]
     assert len(starts) == 8 and all("pid=" in l for l in starts), starts
+    # Pool start + fork-shared cloud: workers must NOT re-read the file.
+    assert "[pool] starting 2 workers" in proc.stderr
+    workers = [l for l in proc.stderr.splitlines() if l.startswith("[worker]")]
+    assert any("cloud ready" in l and "shared=True" in l for l in workers), workers
     line = next(l for l in proc.stderr.splitlines()
                 if l.startswith("[") and "score=" in l)
     assert " t=" in line and line.rstrip().endswith("error=-"), line

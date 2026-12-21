@@ -212,7 +212,12 @@ def _compute_row_inner(
 
 # Per-worker cloud cache for the multiprocessing pool (initializer runs once
 # per worker process, so the LAS is not re-read for every grid combination).
+# With the fork start method (Linux default) the parent fills _SHARED_CLOUD
+# once and every worker inherits the arrays via copy-on-write -- no per-worker
+# file reads. With spawn (macOS/Windows default) the child re-imports this
+# module with an empty _SHARED_CLOUD and falls back to reading the file.
 _WORKER_STATE: dict = {}
+_SHARED_CLOUD: dict = {}
 
 
 def _compact_params(params: dict) -> str:
@@ -227,17 +232,24 @@ def _init_worker(cloud_path: str, label_dim: str, verbose: bool = False) -> None
     # spawn start methods re-import this module, so the parent process's
     # progress.VERBOSE setting does not carry over; set it here explicitly.
     progress.VERBOSE = verbose
-    features, feature_names, points = headless.load_point_cloud(cloud_path)
-    labels = headless.load_label_dim(cloud_path, label_dim)
-    _WORKER_STATE.update(
-        features=features,
-        feature_names=feature_names,
-        points=points,
-        labels=labels,
-        n_classes=int(len(np.unique(labels))),
-    )
+    print(f"[worker] pid={os.getpid()} init start", file=sys.stderr)
+    if _SHARED_CLOUD:
+        _WORKER_STATE.update(_SHARED_CLOUD)
+        shared = True
+    else:
+        features, feature_names, points = headless.load_point_cloud(cloud_path)
+        labels = headless.load_label_dim(cloud_path, label_dim)
+        _WORKER_STATE.update(
+            features=features,
+            feature_names=feature_names,
+            points=points,
+            labels=labels,
+            n_classes=int(len(np.unique(labels))),
+        )
+        shared = False
     print(
-        f"[worker] pid={os.getpid()} cloud loaded ({len(points)} points)",
+        f"[worker] pid={os.getpid()} cloud ready ({len(_WORKER_STATE['points'])} "
+        f"points, shared={shared})",
         file=sys.stderr,
     )
 
@@ -364,6 +376,13 @@ def run_grid(
     if jobs > 1 and len(todo) > 1:
         from multiprocessing import Pool
 
+        # Fork-inherit the already-loaded cloud instead of re-reading the LAS
+        # once per worker (slow on network filesystems).
+        _SHARED_CLOUD.update(
+            features=features, feature_names=feature_names, points=points,
+            labels=labels, n_classes=n_classes,
+        )
+        print(f"[pool] starting {jobs} workers", file=sys.stderr)
         with Pool(
             processes=jobs,
             initializer=_init_worker,

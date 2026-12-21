@@ -449,3 +449,15 @@ new `environment.yml` on linux-64. No display server on this machine; GUI checks
   t=<t_total>s. Tests: parallel CLI stderr contains 8 [start] lines with pids and the
   completion line carries t= and error=-; all 14 test scripts exit 0, py_compile clean,
   app_settings.json untouched.
+- 2026-12-19 — Pool workers no longer re-read the cloud file: run_grid fills a
+  module-level _SHARED_CLOUD before Pool creation and _init_worker inherits it
+  via fork copy-on-write (spawn start methods still fall back to reading the
+  file, detected by empty _SHARED_CLOUD in the child). Previously each of J
+  workers re-loaded the full LAS in its initializer -- on a network filesystem
+  with parallel readers this serializes badly and showed up as a long silent
+  phase after "Grid has X combinations" on the OOD server. Logging: parent
+  prints "[pool] starting J workers", workers print "[worker] pid=... init
+  start" and "[worker] pid=... cloud ready (N points, shared=True/False)". Tests:
+  parallel CLI stderr contains the pool line and shared=True worker lines;
+  serial==parallel CSV equality and --best-labeled parity still pass; all 14
+  test scripts exit 0, py_compile clean, app_settings.json untouched.
