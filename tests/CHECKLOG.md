@@ -441,3 +441,11 @@ new `environment.yml` on linux-64. No display server on this machine; GUI checks
   test in check_grid_search.py: --jobs 2 --best-labeled export is byte-identical in ids to
   the serial export; existing serial==parallel CSV equality checks still pass. All 14
   test scripts exit 0, py_compile clean, app_settings.json untouched.
+- 2026-12-19 — Self-diagnosing progress logging added to grid_search.py (for OOD
+  troubleshooting where no external probes are available): each pool worker prints
+  "[worker] pid=... cloud loaded (N points)" after its initializer, and every combo
+  prints "[start] run=i pid=... sub=... size=... graph=... k=... cl=... tile=..." when
+  it begins (both pool and serial paths); completion lines (_progress_line) now carry
+  t=<t_total>s. Tests: parallel CLI stderr contains 8 [start] lines with pids and the
+  completion line carries t= and error=-; all 14 test scripts exit 0, py_compile clean,
+  app_settings.json untouched.

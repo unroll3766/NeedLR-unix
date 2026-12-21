@@ -367,7 +367,11 @@ def check_parallel_and_resume(tmp: str, las_path: str) -> None:
         capture_output=True, text=True, cwd=tmp,
     )
     assert proc.returncode == 0, proc.stderr
-    line = next(l for l in proc.stderr.splitlines() if l.startswith("["))
+    starts = [l for l in proc.stderr.splitlines() if l.startswith("[start] run=")]
+    assert len(starts) == 8 and all("pid=" in l for l in starts), starts
+    line = next(l for l in proc.stderr.splitlines()
+                if l.startswith("[") and "score=" in l)
+    assert " t=" in line and line.rstrip().endswith("error=-"), line
     assert "ari=" in line and "nmi=" in line and "clusters=" in line, line
     score_txt = line.split("score=")[1].split()[0]
     assert len(score_txt.split(".")[1]) <= 6, score_txt

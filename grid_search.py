@@ -215,6 +215,14 @@ def _compute_row_inner(
 _WORKER_STATE: dict = {}
 
 
+def _compact_params(params: dict) -> str:
+    """One-line param summary for start/progress log lines."""
+    return " ".join(
+        f"{k}={_param_value(v)}" for k, v in params.items()
+        if k not in ("cluster_dims", "cluster_dim_weights")
+    )
+
+
 def _init_worker(cloud_path: str, label_dim: str, verbose: bool = False) -> None:
     # spawn start methods re-import this module, so the parent process's
     # progress.VERBOSE setting does not carry over; set it here explicitly.
@@ -228,6 +236,10 @@ def _init_worker(cloud_path: str, label_dim: str, verbose: bool = False) -> None
         labels=labels,
         n_classes=int(len(np.unique(labels))),
     )
+    print(
+        f"[worker] pid={os.getpid()} cloud loaded ({len(points)} points)",
+        file=sys.stderr,
+    )
 
 
 def _run_combo_worker(job: tuple) -> tuple[int, dict]:
@@ -237,6 +249,10 @@ def _run_combo_worker(job: tuple) -> tuple[int, dict]:
     per combo; unpickling them single-threaded in the parent starves the
     workers). The best run's ids are re-computed in the parent on demand."""
     run, params, seed, beta, verbose = job
+    print(
+        f"[start] run={run} pid={os.getpid()} {_compact_params(params)}",
+        file=sys.stderr,
+    )
     row, _ = _compute_row(
         run, params, seed, beta,
         _WORKER_STATE["points"], _WORKER_STATE["features"],
@@ -252,7 +268,7 @@ def _progress_line(done_i: int, total: int, row: dict) -> str:
     return (
         f"[{done_i}/{total}] run={row['run']} score={row.get('score')} "
         f"clusters={row.get('n_clusters')} entropy={row.get('mean_entropy')} "
-        f"ari={row.get('ari')} nmi={row.get('nmi')} "
+        f"ari={row.get('ari')} nmi={row.get('nmi')} t={row.get('t_total')}s "
         f"error={row.get('error') or '-'}"
     )
 
@@ -364,6 +380,10 @@ def run_grid(
                 print(_progress_line(done_i, len(todo), row), file=sys.stderr)
     else:
         for done_i, (i, params, key) in enumerate(todo, start=1):
+            print(
+                f"[start] run={i} pid={os.getpid()} {_compact_params(params)}",
+                file=sys.stderr,
+            )
             row, full_ids = _compute_row(
                 i, params, seed, beta, points, features, feature_names, labels,
                 n_classes, verbose=verbose,
