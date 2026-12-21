@@ -230,17 +230,20 @@ def _init_worker(cloud_path: str, label_dim: str, verbose: bool = False) -> None
     )
 
 
-def _run_combo_worker(job: tuple) -> tuple[int, dict, object]:
+def _run_combo_worker(job: tuple) -> tuple[int, dict]:
     """Pool worker: run one combo, catching failures so one bad combo does
-    not kill the whole grid. Returns (run index, row, full_ids or None)."""
+    not kill the whole grid. Returns (run index, row) only -- the full-cloud
+    cluster-id array must NOT cross the result queue (it is N int64 values
+    per combo; unpickling them single-threaded in the parent starves the
+    workers). The best run's ids are re-computed in the parent on demand."""
     run, params, seed, beta, verbose = job
-    row, full_ids = _compute_row(
+    row, _ = _compute_row(
         run, params, seed, beta,
         _WORKER_STATE["points"], _WORKER_STATE["features"],
         _WORKER_STATE["feature_names"], _WORKER_STATE["labels"],
         _WORKER_STATE["n_classes"], verbose=verbose,
     )
-    return run, row, full_ids
+    return run, row
 
 
 def _progress_line(done_i: int, total: int, row: dict) -> str:
@@ -351,11 +354,13 @@ def run_grid(
             initargs=(cloud_path, label_dim, verbose),
         ) as pool:
             jobs_list = [(i, params, seed, beta, verbose) for i, params, _ in todo]
-            for done_i, (run, row, full_ids) in enumerate(
+            for done_i, (run, row) in enumerate(
                 pool.imap_unordered(_run_combo_worker, jobs_list), start=1
             ):
                 params = dict(zip(keys, combos[run]))
-                results[tuple(_param_value(params[k]) for k in keys)] = (row, full_ids)
+                # full_ids stays None for pool results (see _run_combo_worker);
+                # main re-runs the best combo in-process for --best-labeled.
+                results[tuple(_param_value(params[k]) for k in keys)] = (row, None)
                 print(_progress_line(done_i, len(todo), row), file=sys.stderr)
     else:
         for done_i, (i, params, key) in enumerate(todo, start=1):
@@ -450,8 +455,8 @@ def main() -> int:
             file=sys.stderr,
         )
         if best_ids is None:
-            # Best combo came from a resumed previous run; re-run it serially
-            # to recover its cluster ids for the export.
+            # Best combo came from the pool or a resumed previous run; re-run
+            # it serially to recover its cluster ids for the export.
             keys = list(grid.keys())
             params = {k: _parse_param(best_row[k]) for k in keys}
             features, feature_names, points = headless.load_point_cloud(args.cloud)

@@ -428,3 +428,16 @@ new `environment.yml` on linux-64. No display server on this machine; GUI checks
   grid serially (exit 0, 1 error row + 1 ok row, error names the bad method) and an
   empty-LAS CLI run (nonzero exit, "contains no points" on stderr). All 14 test
   scripts exit 0, py_compile clean, app_settings.json untouched.
+- 2026-12-19 — Parallel-mode bottleneck found and fixed (user-reported: on a large
+  server with --jobs N, htop showed the PARENT grid_search.py busy while workers idled,
+  after an initial multi-core spike at cloud load; cgroup cpu.max ruled out). Root cause:
+  every pool worker returned (run, row, full_ids) where full_ids is an N-int64 array the
+  size of the whole cloud; all results funnel through the pool's single result queue and
+  are unpickled single-threaded by the parent, which then starves the workers. Fix:
+  _run_combo_worker now returns (run, row) only and pool results store full_ids=None; for
+  --best-labeled the parent re-runs just the winning combo in-process (same code path that
+  already existed for resumed rows), so ids are regenerated deterministically without
+  crossing the queue. Serial path unchanged (still returns ids directly). Regression
+  test in check_grid_search.py: --jobs 2 --best-labeled export is byte-identical in ids to
+  the serial export; existing serial==parallel CSV equality checks still pass. All 14
+  test scripts exit 0, py_compile clean, app_settings.json untouched.

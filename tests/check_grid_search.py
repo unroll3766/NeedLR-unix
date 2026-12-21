@@ -346,6 +346,18 @@ def check_parallel_and_resume(tmp: str, las_path: str) -> None:
         assert sm[k]["ari"] == pm[k]["ari"]
     print("ok: --jobs 2 gives identical results to serial (deterministic seeds)")
 
+    # --best-labeled under --jobs 2: the pool no longer ships full_ids, so the
+    # parent re-runs the best combo in-process; the export must match serial.
+    best_serial = os.path.join(tmp, "best_serial.las")
+    best_par = os.path.join(tmp, "best_par.las")
+    run_cli(os.path.join(tmp, "bs.csv"), ["--best-labeled", best_serial])
+    run_cli(os.path.join(tmp, "bp.csv"), ["--jobs", "2", "--best-labeled", best_par])
+    ids_s = np.asarray(laspy.read(best_serial).needlr_cluster)
+    ids_p = np.asarray(laspy.read(best_par).needlr_cluster)
+    assert len(ids_s) == len(ids_p) and (ids_s == ids_p).all(), \
+        "parallel --best-labeled export must equal serial export"
+    print("ok: --jobs 2 --best-labeled export matches serial (ids re-run in parent)")
+
     # Parallel progress lines must carry the full metrics (not cut off at
     # score/error) and print the score as a rounded plain float.
     proc = subprocess.run(
