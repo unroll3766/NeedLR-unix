@@ -475,3 +475,12 @@ new `environment.yml` on linux-64. No display server on this machine; GUI checks
   check_tiled_subsample_clamp running run_tiled_pipeline with tile_size=1.0,
   subsample_size=1024, knn=16 through the fake CUDA path (n_subsampled == N, no
   error). All 14 test scripts exit 0, py_compile clean, app_settings.json untouched.
+- 2026-12-19 — GUI soft cap on K removed (user-requested): controls.py k_value
+  spinbox range changed from (1, 40) to (1, 1000000), matching the headless grid
+  search which never capped k. Because the GUI previously could not express
+  k > n-1, pointcloud_view.build_graph now clamps k to max(1, min(k, n-1)) before
+  create_knn_graph (same rule as algorithms/headless.py) so a large K degrades
+  gracefully instead of crashing NearestNeighbors. Test in smoke_gui.py: spinbox
+  max > 40 and build_graph("knn", 100000) on a 64-point cloud yields a graph with
+  64 nodes and no crash. All GUI + headless suites exit 0, py_compile clean,
+  app_settings.json untouched.

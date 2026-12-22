@@ -523,6 +523,9 @@ class PointcloudView:
         graph_points = self._clustering_matrix()
         curr_time = time.time()
         if superpoint_graph_method == "knn":
+            # k larger than the sampled cloud is clamped to n-1 (same as the
+            # headless grid search) instead of crashing NearestNeighbors
+            k_value = max(1, min(int(k_value), len(graph_points) - 1))
             self.graph = superpoint_graph.create_knn_graph(graph_points, k_value)
         elif superpoint_graph_method == "mst":
             self.graph = superpoint_graph.create_mst_graph(graph_points)

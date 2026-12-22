@@ -270,7 +270,7 @@ class ControlPanel(QWidget):
 
         # Input field for specifying K for KNN
         self.k_value = QSpinBox(self)
-        self.k_value.setRange(1, 40)  # Adjust range as needed
+        self.k_value.setRange(1, 1000000)  # no soft cap; k is clamped to n-1 at graph build
         self.k_value.setValue(settings.current_settings["KNN_graph"])  # Default value
         # when k value is changed, refresh the point cloud view
         self.k_value.lineEdit().returnPressed.connect(self.create_superpoint_graph)

@@ -87,6 +87,13 @@ print(
     f"{len(view.clusters)} clusters"
 )
 
+# K is no longer capped at 40 in the GUI; k > n-1 must clamp, not crash
+assert win.controls.k_value.maximum() > 40, win.controls.k_value.maximum()
+view.build_graph("knn", 100000)
+assert view.graph is not None
+assert view.graph.number_of_nodes() == view.points.shape[0]
+print("k-cap OK: spinbox allows k>40; build_graph clamps k to n-1 without crashing")
+
 # .txt path still works
 view.load_and_display_pointcloud(
     "/tmp/pc_test/b.txt",
