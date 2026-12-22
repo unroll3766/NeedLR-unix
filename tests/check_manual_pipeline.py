@@ -178,4 +178,101 @@ assert all(
 print("startup OK: manual_pipeline=true at construction, buttons exist and enabled")
 settings.current_settings["manual_pipeline"] = False
 
+# --- Manual pipeline: the annotation JSON is (re)created when clusters are ---
+# computed, and label saves never silently no-op.
+import json as _json
+
+dest = tempfile.mkdtemp()
+jp = os.path.join(dest, "cloud.txt.json")
+
+v3 = PointcloudView()
+v3.destination_folder = dest
+v3.current_file = txt_path
+v3.load_file(txt_path)
+v3.apply_downsampling("random", 40)
+v3.build_graph("knn", 3)
+# "destination folder selected" before the Cluster stage: no clusters yet,
+# so no (empty) JSON may be written
+v3.initialize_labels_file()
+assert not os.path.exists(jp), "no empty annotation JSON before clusters exist"
+v3.apply_clustering("label_propagation")
+v3.create_labels_file_if_missing()
+assert os.path.exists(jp), "JSON must be created once the Cluster stage ran"
+with open(jp) as f:
+    data = _json.load(f)
+assert len(data["clusters"]) == len(v3.clusters)
+assert all(c["label"] == -1 for c in data["clusters"])
+print("manual JSON OK: created on Cluster stage, one unlabeled entry per cluster")
+
+# labelling a cluster persists to the JSON (incl. label_map)
+v3.label_current_cluster("tree")
+v3.save_labels_to_file()
+with open(jp) as f:
+    data = _json.load(f)
+assert data["clusters"][0]["label"] == "tree"
+assert data["label_map"].get("tree") == 1
+print("manual JSON OK: label + label_map written to the JSON")
+
+# re-running the Cluster stage remakes the JSON with the new clusters
+os.remove(jp)
+v3.cluster_labels = {}
+v3.apply_clustering("louvain")
+v3.create_labels_file_if_missing()
+assert os.path.exists(jp)
+with open(jp) as f:
+    data = _json.load(f)
+assert len(data["clusters"]) == len(v3.clusters)
+print("manual JSON OK: remade after re-clustering with the new cluster count")
+
+# a stale empty JSON (written before clustering) is replaced, not kept
+with open(jp, "w") as f:
+    _json.dump({"label_map": {}, "clusters": []}, f)
+v3.create_labels_file_if_missing()
+with open(jp) as f:
+    data = _json.load(f)
+assert len(data["clusters"]) == len(v3.clusters), "stale empty JSON must be remade"
+print("manual JSON OK: stale empty JSON is remade from the current clusters")
+
+# save_labels_to_file never silently drops labels when the file is missing
+os.remove(jp)
+v3.cluster_labels = {0: "road"}
+v3.save_labels_to_file()
+assert os.path.exists(jp), "save must create a missing JSON instead of dropping labels"
+with open(jp) as f:
+    data = _json.load(f)
+assert data["clusters"][0]["label"] == "road"
+print("manual JSON OK: save_labels_to_file creates a missing file, label preserved")
+
+# a non-empty existing JSON is never clobbered by create_labels_file_if_missing
+v3.create_labels_file_if_missing()
+with open(jp) as f:
+    data = _json.load(f)
+assert data["clusters"][0]["label"] == "road", "existing annotations must be preserved"
+print("manual JSON OK: existing non-empty JSON untouched by create_labels_file_if_missing")
+
+# run_cluster (the GUI Cluster button) triggers the JSON creation
+win3 = MainWindow()
+win3.show()
+app.processEvents()
+c3 = win3.controls
+c3.manual_pipeline_checkbox.setChecked(True)
+dest3 = tempfile.mkdtemp()  # empty: no annotation file -> no confirmation prompt
+c3.dest_folder_path = dest3
+c3.pointcloud_files = ["cloud.txt"]
+c3.current_file_index = 0
+view3 = c3.pointcloud_view
+view3.current_folder_path = tmpd
+view3.current_file = txt_path
+calls = []
+orig_create = view3.create_labels_file_if_missing
+view3.create_labels_file_if_missing = lambda: calls.append(1)
+view3.render_pointcloud = lambda *a, **k: None  # no GL offscreen
+try:
+    c3.run_cluster()
+    assert calls == [1], "run_cluster must call create_labels_file_if_missing"
+finally:
+    view3.create_labels_file_if_missing = orig_create
+    c3.manual_pipeline_checkbox.setChecked(False)
+print("manual JSON OK: the Cluster button wires up annotation-file creation")
+
 print("MANUAL PIPELINE: ALL PASSED")

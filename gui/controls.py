@@ -697,6 +697,12 @@ class ControlPanel(QWidget):
         self.pointcloud_view.apply_clustering(
             self.community_detection_selector.currentData()
         )
+        # Clusters were (re)computed: make sure the annotation JSON exists for
+        # the current file. In manual mode nothing else creates it after the
+        # Cluster stage (set_destination_folder runs at folder selection, when
+        # no clusters may exist yet), so without this the labels would have
+        # nowhere to go.
+        self.pointcloud_view.create_labels_file_if_missing()
         self.render_current()
         self.update_cluster_label()
 

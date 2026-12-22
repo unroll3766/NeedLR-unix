@@ -126,33 +126,48 @@ class PointcloudView:
         self.destination_folder = folder_path
         self.initialize_labels_file()
 
-    def initialize_labels_file(self):
-        label_file_path = os.path.join(
+    def _label_file_path(self):
+        return os.path.join(
             self.destination_folder, os.path.basename(self.current_file) + ".json"
         )
+
+    def _build_label_data(self):
+        label_data = []
+        for idx, cluster_indices in enumerate(self.clusters):
+            # Retrieve actual points from self.points using indices in cluster
+            cluster_points = self.points[cluster_indices]
+            # Convert points to a list of lists with native Python data types
+            cluster_points_list = (
+                cluster_points.tolist()
+                if isinstance(cluster_points, np.ndarray)
+                else cluster_points
+            )
+            cluster_points_list = [
+                [float(coord) for coord in point] for point in cluster_points_list
+            ]
+
+            label_data.append(
+                {"cluster": int(idx), "label": -1, "points": cluster_points_list}
+            )
+        return label_data
+
+    def initialize_labels_file(self):
+        if self.current_file is None:
+            return
+        label_file_path = self._label_file_path()
         print("looking for save data: ", self.current_file + ".json")
         self.cluster_labels = {}
         if not os.path.exists(label_file_path):
+            if not self.clusters:
+                # No clusters yet (e.g. manual pipeline before the Cluster
+                # stage ran). Creating an empty JSON now would make later
+                # saves silently no-op; the file is created once clusters
+                # exist (see create_labels_file_if_missing).
+                return
             print("Did not find save data, creating new file")
-            label_data = []
-            for idx, cluster_indices in enumerate(self.clusters):
-                # Retrieve actual points from self.points using indices in cluster
-                cluster_points = self.points[cluster_indices]
-                # Convert points to a list of lists with native Python data types
-                cluster_points_list = (
-                    cluster_points.tolist()
-                    if isinstance(cluster_points, np.ndarray)
-                    else cluster_points
-                )
-                cluster_points_list = [
-                    [float(coord) for coord in point] for point in cluster_points_list
-                ]
-
-                label_data.append(
-                    {"cluster": int(idx), "label": -1, "points": cluster_points_list}
-                )
-
-            save_annotation_file(label_file_path, label_data, self.label_map)
+            save_annotation_file(
+                label_file_path, self._build_label_data(), self.label_map
+            )
         else:
             print("Found save data, loading from file")
             # Handles both the old list format and {"label_map", "clusters"}
@@ -188,10 +203,41 @@ class PointcloudView:
                 show_full_view=self.fig_full, show_cluster_view=self.fig_zoom
             )
 
+    def create_labels_file_if_missing(self):
+        """Create the annotation JSON for the current file when it does not
+        exist yet -- or exists but holds no clusters (a stale empty file written
+        before clustering ran, e.g. in manual pipeline mode).
+
+        No-op without a destination folder, a current file, or clusters, and
+        never overwrites an existing non-empty annotation file, so saved
+        labels are preserved."""
+        if not self.destination_folder or not self.current_file or not self.clusters:
+            return
+        label_file_path = self._label_file_path()
+        if os.path.exists(label_file_path):
+            try:
+                with open(label_file_path, "r") as file:
+                    data = json.load(file)
+                existing = data.get("clusters", []) if isinstance(data, dict) else data
+            except (OSError, json.JSONDecodeError):
+                existing = None
+            if existing:
+                return
+        print("Creating annotation file: ", label_file_path)
+        # cluster_labels is deliberately not reset here: save_labels_to_file
+        # calls this right before writing the in-memory labels into the new
+        # file, and callers that invalidate annotations (stage re-run confirm)
+        # clear cluster_labels themselves.
+        save_annotation_file(label_file_path, self._build_label_data(), self.label_map)
+
     def save_labels_to_file(self):
-        label_file_path = os.path.join(
-            self.destination_folder, os.path.basename(self.current_file) + ".json"
-        )
+        if not self.destination_folder or self.current_file is None:
+            return
+        label_file_path = self._label_file_path()
+        if not os.path.exists(label_file_path):
+            # Never silently drop labels: create the file from the current
+            # clusters first, then fall through to the update below.
+            self.create_labels_file_if_missing()
         if os.path.exists(label_file_path):
             # Update the label file with current labels
             with open(label_file_path, "r") as file:

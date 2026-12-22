@@ -17,6 +17,8 @@ index on spg:  0
 
 6\) Need a way to apply the labels to the original point cloud with the JSON
 
+7\\) Pressing "3" while the mouse is over a mayavi pane toggles VTK's built-in anaglyph stereo rendering (red/cyan channel offset), which over point clouds looks like a uniform purple tint. Press "3" again to revert. Not a NeedLR bug -- if it should be disabled, unbind key "3" on the scene interactors (KeyPressEvent observer) later.
+
 Thoughts
 
 1\) It's hard to distinguish between some of the DWD due to the downsampling. Changing background point size might be helpful.

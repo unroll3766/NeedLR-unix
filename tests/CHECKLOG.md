@@ -484,3 +484,21 @@ new `environment.yml` on linux-64. No display server on this machine; GUI checks
   max > 40 and build_graph("knn", 100000) on a 64-point cloud yields a graph with
   64 nodes and no crash. All GUI + headless suites exit 0, py_compile clean,
   app_settings.json untouched.
+- 2026-12-22 — Manual-pipeline annotation-JSON bug fixed (user-reported: with Manual
+  Pipeline on, the JSON was never (re)made after the Cluster stage, so labels had
+  nowhere to go). Root cause: the JSON was only created in
+  initialize_labels_file(), called from set_destination_folder (folder selection /
+  prev-next file) -- in manual mode clusters don't exist yet at that point, so an
+  empty JSON was written and save_labels_to_file() then silently no-oped. Fix in
+  pointcloud_view.py: initialize_labels_file() no longer writes an empty file when no
+  clusters exist (and no longer crashes when no file is loaded); new
+  create_labels_file_if_missing() writes the JSON from the current clusters when it is
+  missing or stale-empty, never clobbering a non-empty one; save_labels_to_file() creates
+  a missing file before updating so labels are never dropped. controls.run_cluster()
+  now calls create_labels_file_if_missing() after apply_clustering. Regression tests
+  in check_manual_pipeline.py (create on Cluster stage, label+label_map persisted,
+  remade on re-cluster, stale-empty remade, save-creates-missing, non-empty preserved,
+  Cluster button wiring). notes.md item 7 records the VTK "3"-key anaglyph-stereo
+  purple tint (press 3 again to revert; candidate for unbinding later). All 14 test
+  scripts exit 0, py_compile clean, offscreen main.py OK (124), app_settings.json
+  untouched.
