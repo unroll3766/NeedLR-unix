@@ -87,7 +87,7 @@ python grid_search.py --cloud scene.las --label-dim classification \
 ```
 
 - `--cloud`: labelled `.las`/`.laz` file. `--label-dim`: the LAS dimension holding the ground-truth classes (any standard or extra dimension, e.g. `classification`, `semantic`).
-- `--grid`: JSON object mapping each parameter to a **list of values**; the run covers the cartesian product. See `examples/grid_example.json`. Recognized keys and values:
+- `--grid`: JSON object mapping each parameter to a **list of values**; the run covers the cartesian product. See `examples/grid_example.json`, which is centered on the settings that validated best on our tiles (random subsampling to 8192 points, KNN k 16-48, xyz dims with z up-weighted, label propagation / louvain, untiled). Recognized keys and values:
   - `subsampling`: `random`, `vanilla_fps`, `fps_npdu`, `fps_npdu_kdtree`, `bucket_fps_kdline_small`, `bucket_fps_kdline_medium`, `bucket_fps_kdline_large`
   - `subsample_size`: integer target sample count
   - `superpoint_graph`: `knn`, `mst` (MST is O(n^2) in the sample size — keep sizes small)

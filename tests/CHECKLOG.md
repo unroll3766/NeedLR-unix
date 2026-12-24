@@ -528,3 +528,14 @@ new `environment.yml` on linux-64. No display server on this machine; GUI checks
   on example_tile_10_10.las gives bit-identical acc values (k=24 z3 -> 0.91612).
   All 14 suites pass on main, py_compile clean, offscreen main.py exit 124,
   app_settings.json untouched.
+- 2026-12-24 — Example grid reworked to match the param-search findings
+  (examples/grid_example.json): random/8192 only, knn k{16,24,32,48},
+  {label_propagation,louvain}, dims [["x","y","z"]], weights {{}, {"z":2}, {"z":3}},
+  tile_size [null] (24 combos, untiled focus; old tiled/intensity/small-size axes
+  dropped). Validated end-to-end on a 200k-point subset of example_tile_10_10.las
+  (--jobs 4, exit 0, 51 s, 24 CSV rows sorted by acc_all desc; top row is the known
+  winner k=24 z=3.0 label_propagation, acc_all 0.904 / acc_excl0 0.960 on the subset,
+  over_budget=0). Full 5.1M-point tile run of all 24 combos exceeds the 300 s foreground
+  limit (~35 s/combo at --jobs 4 for the full-cloud NN assignment) — run with --jobs or
+  --resume on a bigger machine. README grid bullet now notes the example is centered on
+  the validated settings. No test reads grid_example.json, so no suite changes.

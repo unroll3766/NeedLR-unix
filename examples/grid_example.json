@@ -1,10 +1,10 @@
 {
-  "subsampling": ["bucket_fps_kdline_medium", "random"],
-  "subsample_size": [1024, 2048],
+  "subsampling": ["random"],
+  "subsample_size": [8192],
   "superpoint_graph": ["knn"],
-  "knn": [8, 16],
+  "knn": [16, 24, 32, 48],
   "community_detection": ["label_propagation", "louvain"],
-  "cluster_dims": [["x", "y", "z"], ["x", "y", "z", "intensity"]],
-  "cluster_dim_weights": [{}],
-  "tile_size": [null, 50.0]
+  "cluster_dims": [["x", "y", "z"]],
+  "cluster_dim_weights": [{}, {"z": 2.0}, {"z": 3.0}],
+  "tile_size": [null]
 }
