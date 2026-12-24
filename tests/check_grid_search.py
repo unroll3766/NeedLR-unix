@@ -100,7 +100,39 @@ def check_entropy_and_score() -> None:
     # N <= K with C > K -> count 0 (degenerate, no division by zero).
     score, hom, cnt = headless.grid_score(0.0, 3, 2, 2, 5.0)
     assert cnt == 0.0
+    # grid_score with an explicit count_factor (budget window) uses it as-is.
+    score, hom, cnt = headless.grid_score(0.0, 999, 1024, 2, 5.0, count_factor=0.25)
+    assert cnt == 0.25 and abs(score - np.exp(5.0) * 0.25) < 1e-9
     print("ok: conditional_entropies and grid_score edge cases")
+
+    # budget_window_factor: fraction of tiles inside the window + all-in flag.
+    frac, all_in = headless.budget_window_factor([150, 180], 100, 200)
+    assert frac == 1.0 and all_in
+    frac, all_in = headless.budget_window_factor([150, 500], 100, 200)
+    assert frac == 0.5 and not all_in
+    frac, all_in = headless.budget_window_factor([50], 100, 200)
+    assert frac == 0.0 and not all_in
+    frac, all_in = headless.budget_window_factor([], 100, 200)
+    assert frac == 0.0 and not all_in
+    print("ok: budget_window_factor")
+
+    # accuracy_at_budget: two pure clusters labeled by majority -> acc 1.0,
+    # in budget; a third mixed/oversized tile flags over_budget and lowers
+    # the count factor to the fraction of in-window tiles.
+    labels = np.array([1, 1, 2, 2, 3, 3])
+    ids = np.array([0, 0, 1, 1, 2, 2])
+    acc = headless.accuracy_at_budget(labels, ids, [2, 2], 100, 200)
+    assert acc["acc_all"] == 1.0 and acc["acc_all_excl0"] == 1.0
+    assert acc["over_budget"] and acc["count_factor"] == 0.0  # 2 < 100
+    acc = headless.accuracy_at_budget(labels, ids, [150], 100, 200)
+    assert not acc["over_budget"] and acc["count_factor"] == 1.0
+    # mixed cluster: labels [0,0,2] in cluster 0 -> majority 0, so the class-2
+    # point is mislabeled; excl0 then only sees the class-2 points.
+    labels0 = np.array([0, 0, 2, 2])
+    ids0 = np.array([0, 0, 0, 1])
+    acc0 = headless.accuracy_at_budget(labels0, ids0, [2], 1, 10)
+    assert acc0["acc_all"] == 0.75 and acc0["acc_all_excl0"] == 0.5
+    print("ok: accuracy_at_budget (majority labels, whole-cloud acc, per-tile window)")
 
 
 def check_assign_clusters() -> None:
@@ -213,14 +245,16 @@ def check_cli_end_to_end(tmp: str, las_path: str) -> None:
         "--seed", "42",
         "--out", out_csv,
         "--best-labeled", best_las,
+        # wide budget window so the tiny test cloud is not over budget
+        "--budget-min", "1", "--budget-max", "100000",
     ]
     proc = subprocess.run(cmd, capture_output=True, text=True, cwd=tmp)
     assert proc.returncode == 0, proc.stderr
     with open(out_csv) as f:
         rows = list(csv.DictReader(f))
     assert len(rows) == 8, f"expected 8 grid rows, got {len(rows)}"
-    scores = [float(r["score"]) for r in rows]
-    assert scores == sorted(scores, reverse=True), "CSV must be sorted by score desc"
+    accs = [float(r["acc_all"]) for r in rows]
+    assert accs == sorted(accs, reverse=True), "CSV must be sorted by acc_all desc (default rank)"
     for r in rows:
         assert 0.0 <= float(r["score"])
         assert int(r["n_classes"]) == 3
@@ -229,8 +263,10 @@ def check_cli_end_to_end(tmp: str, las_path: str) -> None:
         else:
             # tiled: sum over tiles; each tile here is smaller than 128 points
             assert 0 < int(r["n_subsampled"]) <= 450
-        assert -1.0 <= float(r["ari"]) <= 1.0  # ARI may be negative
-        assert 0.0 <= float(r["nmi"]) <= 1.0
+        assert 0.0 <= float(r["acc_all"]) <= 1.0
+        assert 0.0 <= float(r["acc_all_excl0"]) <= 1.0
+        assert r["over_budget"] == "0"
+        assert 0.0 <= float(r["count_factor"]) <= 1.0
         if r["tile_size"] == "null":
             assert int(r["n_tiles"]) == 1
         else:
@@ -241,21 +277,33 @@ def check_cli_end_to_end(tmp: str, las_path: str) -> None:
     assert "needlr_cluster" in best.point_format.dimension_names
     ids = np.asarray(best.needlr_cluster)
     assert len(ids) == 450 and ids.min() >= 0 and ids.max() < int(rows[0]["n_clusters"])
-    # Well-separated blobs should be found near-perfectly by at least one combo.
-    assert max(scores) > 0 and float(rows[0]["ari"]) > 0.9, rows[0]
+    # Well-separated blobs should be labeled near-perfectly by the best combo.
+    assert float(rows[0]["acc_all"]) > 0.9, rows[0]
 
-    # --rank-by ari re-sorts the same grid by ARI and picks the ARI-best run.
-    out_ari = os.path.join(tmp, "results_ari.csv")
-    cmd2 = cmd[:-2] + ["--out", out_ari, "--rank-by", "ari"]
+    # --rank-by score re-sorts the same grid by score and picks the score-best run.
+    out_score = os.path.join(tmp, "results_score.csv")
+    cmd2 = cmd + ["--out", out_score, "--rank-by", "score"]  # later --out wins
     proc = subprocess.run(cmd2, capture_output=True, text=True, cwd=tmp)
     assert proc.returncode == 0, proc.stderr
-    with open(out_ari) as f:
-        rows_ari = list(csv.DictReader(f))
-    aris = [float(r["ari"]) for r in rows_ari]
-    assert aris == sorted(aris, reverse=True)
-    assert float(rows_ari[0]["ari"]) == max(float(r["ari"]) for r in rows)
-    print("ok: CLI end-to-end (8 combos incl. tiled, sorted CSV, metrics, best-combo LAS export)")
-    print("ok: --rank-by ari re-sorts by ARI and picks the ARI-best run")
+    with open(out_score) as f:
+        rows_score = list(csv.DictReader(f))
+    scores = [float(r["score"]) for r in rows_score]
+    assert scores == sorted(scores, reverse=True)
+    assert float(rows_score[0]["score"]) == max(float(r["score"]) for r in rows)
+
+    # Tight default budget (100-200 per tile): the tiny cloud is over budget,
+    # rows keep their accuracy columns but are flagged and sorted last.
+    out_tight = os.path.join(tmp, "results_tight.csv")
+    cmd3 = [c for c in cmd[:-4]] + ["--out", out_tight]  # drop budget flags
+    proc = subprocess.run(cmd3, capture_output=True, text=True, cwd=tmp)
+    assert proc.returncode == 0, proc.stderr
+    with open(out_tight) as f:
+        rows_tight = list(csv.DictReader(f))
+    assert all(r["over_budget"] == "1" for r in rows_tight)
+    assert all(r["acc_all"] != "" for r in rows_tight), "over-budget rows keep accuracy"
+    assert all(float(r["count_factor"]) == 0.0 for r in rows_tight)
+    print("ok: CLI end-to-end (8 combos incl. tiled, acc-sorted CSV, budget flags, best-combo LAS export)")
+    print("ok: --rank-by score re-sorts by score and picks the score-best run")
 
 
 def check_verbosity(tmp: str) -> None:
@@ -343,7 +391,7 @@ def check_parallel_and_resume(tmp: str, las_path: str) -> None:
     for k in sm:
         assert sm[k]["score"] == pm[k]["score"], (k, sm[k]["score"], pm[k]["score"])
         assert sm[k]["n_clusters"] == pm[k]["n_clusters"]
-        assert sm[k]["ari"] == pm[k]["ari"]
+        assert sm[k]["acc_all"] == pm[k]["acc_all"]
     print("ok: --jobs 2 gives identical results to serial (deterministic seeds)")
 
     # --best-labeled under --jobs 2: the pool no longer ships full_ids, so the
@@ -376,7 +424,7 @@ def check_parallel_and_resume(tmp: str, las_path: str) -> None:
     line = next(l for l in proc.stderr.splitlines()
                 if l.startswith("[") and "score=" in l)
     assert " t=" in line and line.rstrip().endswith("error=-"), line
-    assert "ari=" in line and "nmi=" in line and "clusters=" in line, line
+    assert "acc=" in line and "acc_excl0=" in line and "clusters=" in line, line
     score_txt = line.split("score=")[1].split()[0]
     assert len(score_txt.split(".")[1]) <= 6, score_txt
     print("ok: parallel progress line has full metrics, rounded score")

@@ -207,7 +207,8 @@ def run_tiled_pipeline(
     their own columns.
 
     Returns full_ids (int64 per original point, -1 if never assigned),
-    n_clusters, n_subsampled, n_tiles, and timings.
+    n_clusters, n_subsampled, n_tiles, per_tile_clusters (local cluster count
+    of each tile, same order as the tiles), and timings.
     """
     timings = {
         "downsample": 0.0,
@@ -224,6 +225,7 @@ def run_tiled_pipeline(
     full_ids = np.full(len(points), -1, dtype=np.int64)
     offset = 0
     n_subsampled = 0
+    per_tile_clusters = []
     for i, idx in enumerate(tiles):
         if verbose:
             print(f"processing tile {i + 1} of {len(tiles)}", file=sys.stderr)
@@ -242,12 +244,14 @@ def run_tiled_pipeline(
             timings[k] += result["timings"][k]
         offset += len(result["clusters"])
         n_subsampled += len(result["sampled_indices"])
+        per_tile_clusters.append(len(result["clusters"]))
 
     return {
         "full_ids": full_ids,
         "n_clusters": offset,
         "n_subsampled": n_subsampled,
         "n_tiles": len(tiles),
+        "per_tile_clusters": per_tile_clusters,
         "timings": timings,
     }
 
@@ -299,29 +303,93 @@ def conditional_entropies(
     return entropies, mean_entropy
 
 
+def budget_window_factor(
+    per_tile_clusters: list,
+    budget_min: int,
+    budget_max: int,
+) -> tuple[float, bool]:
+    """Fraction of tiles whose local cluster count falls inside the labeling
+    budget window [budget_min, budget_max], and whether every tile is inside.
+
+    Untiled runs pass a single-element list, so the window applies to the
+    whole cloud. Returns (fraction, all_in_budget).
+    """
+    counts = list(per_tile_clusters) or [0]
+    inside = sum(1 for c in counts if budget_min <= c <= budget_max)
+    fraction = inside / len(counts)
+    return float(fraction), inside == len(counts)
+
+
+def accuracy_at_budget(
+    labels: np.ndarray,
+    full_ids: np.ndarray,
+    per_tile_clusters: list,
+    budget_min: int,
+    budget_max: int,
+) -> dict:
+    """Simulate a perfect labeling session at the given cluster budget and
+    measure accuracy on the whole cloud.
+
+    Every merged cluster gets its majority reference label (computed on the
+    full cloud via full_ids, the same nearest-neighbor propagation the GUI
+    export uses); predictions are compared against `labels` over all points
+    (acc_all) and over points with label != 0 (acc_all_excl0). The budget
+    window is per tile: over_budget is True when any tile's local cluster
+    count is outside [budget_min, budget_max], and count_factor is the
+    fraction of tiles inside the window.
+    """
+    labels = np.asarray(labels)
+    full_ids = np.asarray(full_ids)
+    n_clusters = int(full_ids.max()) + 1 if full_ids.size and full_ids.max() >= 0 else 0
+    majority = np.full(n_clusters, -1, dtype=np.int64)
+    for cid in range(n_clusters):
+        member = np.flatnonzero(full_ids == cid)
+        if member.size:
+            vals, counts = np.unique(labels[member], return_counts=True)
+            majority[cid] = vals[int(np.argmax(counts))]
+    pred = np.where(full_ids >= 0, majority[np.clip(full_ids, 0, None)], -1)
+    acc_all = float(np.mean(pred == labels)) if labels.size else 0.0
+    nonzero = labels != 0
+    acc_excl0 = (
+        float(np.mean(pred[nonzero] == labels[nonzero])) if nonzero.any() else 0.0
+    )
+    count_factor, all_in = budget_window_factor(
+        per_tile_clusters, budget_min, budget_max
+    )
+    return {
+        "acc_all": acc_all,
+        "acc_all_excl0": acc_excl0,
+        "over_budget": not all_in,
+        "count_factor": count_factor,
+    }
+
+
 def grid_score(
     mean_entropy: float,
     n_clusters: int,
     n_subsampled: int,
     n_classes: int,
     beta: float,
+    count_factor: float = None,
 ) -> tuple[float, float, float]:
     """Multiplicative grid score: exponential homogeneity reward times a
-    linear cluster-count penalty.
+    cluster-count factor.
 
         homogeneity = exp(beta * (1 - H / log K))   (H normalized to [0, 1])
-        count       = 1 - log(C / K) / log(N / K), clamped to [0, 1]
+        count       = count_factor if given, else the legacy log-scaled
+                      1 - log(C / K) / log(N / K), clamped to [0, 1]
         score       = homogeneity * count
 
     C = cluster count, K = class count, N = subsampled point count.
-    The count penalty is log-scaled: a linear penalty against N is nearly
-    flat for realistic C << N, which let over-fragmented but pure clusterings
-    win on homogeneity alone. Returns (score, homogeneity, count).
+    Callers that track a per-tile labeling budget should pass count_factor
+    from budget_window_factor. Returns (score, homogeneity, count).
     """
     h_norm = mean_entropy / np.log(n_classes) if n_classes > 1 else 0.0
     h_norm = min(max(h_norm, 0.0), 1.0)
     homogeneity = float(np.exp(beta * (1.0 - h_norm)))
-    if n_clusters <= n_classes:
+    if count_factor is not None:
+        count = min(max(float(count_factor), 0.0), 1.0)
+    elif n_clusters <= n_classes:
         count = 1.0
     elif n_subsampled <= n_classes:
         count = 0.0

@@ -4,7 +4,14 @@
 Runs NeedLR's pipeline (downsample -> graph -> community detection) over the
 cartesian product of a parameter grid, with a fixed seed, maps the clusters
 back onto the full cloud, and scores each run against the ground-truth LAS
-label dimension. Results are written to a CSV sorted by score.
+label dimension. Each run gets an accuracy-at-budget metric: every merged
+cluster is labeled with its majority reference label (propagated to the full
+cloud by nearest neighbor, as in the GUI export) and accuracy is measured on
+the whole cloud; the labeling budget window [--budget-min, --budget-max] is
+applied per tile, and runs with any tile outside it are flagged over_budget
+and sorted last. Results are written to a CSV sorted by --rank-by (default
+acc_all). The legacy score column is still computed (homogeneity times the
+in-window tile fraction).
 
 Example grid file:
 {
@@ -60,7 +67,6 @@ def _limit_blas_threads_for_jobs() -> None:
 _limit_blas_threads_for_jobs()
 
 import numpy as np  # noqa: E402
-from sklearn.metrics import adjusted_rand_score, normalized_mutual_info_score  # noqa: E402
 
 from algorithms import headless, progress  # noqa: E402
 
@@ -94,8 +100,9 @@ _CSV_FIELDS = [
     "homogeneity",
     "count_factor",
     "score",
-    "ari",
-    "nmi",
+    "acc_all",
+    "acc_all_excl0",
+    "over_budget",
     "t_downsample",
     "t_graph",
     "t_cluster",
@@ -141,6 +148,8 @@ def _compute_row(
     feature_names: list[str],
     labels: np.ndarray,
     n_classes: int,
+    budget_min: int = 100,
+    budget_max: int = 200,
     verbose: bool = False,
 ) -> tuple[dict, np.ndarray]:
     """Run one grid combination and build its result row. Shared by the
@@ -149,7 +158,7 @@ def _compute_row(
     try:
         return _compute_row_inner(
             run, params, seed, beta, points, features, feature_names, labels,
-            n_classes, verbose,
+            n_classes, budget_min, budget_max, verbose,
         )
     except Exception as e:  # noqa: BLE001 - reported in the CSV row
         row = {
@@ -172,6 +181,8 @@ def _compute_row_inner(
     feature_names: list[str],
     labels: np.ndarray,
     n_classes: int,
+    budget_min: int,
+    budget_max: int,
     verbose: bool,
 ) -> tuple[dict, np.ndarray]:
     t_start = time.perf_counter()
@@ -181,8 +192,14 @@ def _compute_row_inner(
     full_ids = result["full_ids"]
 
     _, mean_entropy = headless.conditional_entropies(labels, full_ids)
+    # Labeling-effort accuracy at budget: majority label per merged cluster,
+    # compared on the whole cloud; the budget window is per tile.
+    acc = headless.accuracy_at_budget(
+        labels, full_ids, result["per_tile_clusters"], budget_min, budget_max
+    )
     score, homogeneity, count_factor = headless.grid_score(
-        mean_entropy, result["n_clusters"], result["n_subsampled"], n_classes, beta
+        mean_entropy, result["n_clusters"], result["n_subsampled"], n_classes, beta,
+        count_factor=acc["count_factor"],
     )
     timings = result["timings"]
     row = {
@@ -196,8 +213,9 @@ def _compute_row_inner(
         "homogeneity": round(homogeneity, 6),
         "count_factor": round(count_factor, 6),
         "score": round(score, 6),
-        "ari": round(float(adjusted_rand_score(labels, full_ids)), 6),
-        "nmi": round(float(normalized_mutual_info_score(labels, full_ids)), 6),
+        "acc_all": round(acc["acc_all"], 6),
+        "acc_all_excl0": round(acc["acc_all_excl0"], 6),
+        "over_budget": int(acc["over_budget"]),
         "t_downsample": round(timings["downsample"], 4),
         "t_graph": round(timings["graph"], 4),
         "t_cluster": round(timings["cluster"], 4),
@@ -260,7 +278,7 @@ def _run_combo_worker(job: tuple) -> tuple[int, dict]:
     cluster-id array must NOT cross the result queue (it is N int64 values
     per combo; unpickling them single-threaded in the parent starves the
     workers). The best run's ids are re-computed in the parent on demand."""
-    run, params, seed, beta, verbose = job
+    run, params, seed, beta, budget_min, budget_max, verbose = job
     print(
         f"[start] run={run} pid={os.getpid()} {_compact_params(params)}",
         file=sys.stderr,
@@ -269,7 +287,7 @@ def _run_combo_worker(job: tuple) -> tuple[int, dict]:
         run, params, seed, beta,
         _WORKER_STATE["points"], _WORKER_STATE["features"],
         _WORKER_STATE["feature_names"], _WORKER_STATE["labels"],
-        _WORKER_STATE["n_classes"], verbose=verbose,
+        _WORKER_STATE["n_classes"], budget_min, budget_max, verbose=verbose,
     )
     return run, row
 
@@ -280,7 +298,8 @@ def _progress_line(done_i: int, total: int, row: dict) -> str:
     return (
         f"[{done_i}/{total}] run={row['run']} score={row.get('score')} "
         f"clusters={row.get('n_clusters')} entropy={row.get('mean_entropy')} "
-        f"ari={row.get('ari')} nmi={row.get('nmi')} t={row.get('t_total')}s "
+        f"acc={row.get('acc_all')} acc_excl0={row.get('acc_all_excl0')} "
+        f"over={row.get('over_budget')} t={row.get('t_total')}s "
         f"error={row.get('error') or '-'}"
     )
 
@@ -301,7 +320,7 @@ def _load_existing_rows(out_path: str, keys: list[str]) -> list[dict]:
             )
         for row in reader:
             row["run"] = int(row["run"])
-            for col in ("score", "ari", "nmi"):
+            for col in ("score", "acc_all", "acc_all_excl0"):
                 try:
                     row[col] = float(row[col])
                 except (TypeError, ValueError):
@@ -336,6 +355,8 @@ def run_grid(
     jobs: int = 1,
     resume: bool = False,
     out_path: str = "",
+    budget_min: int = 100,
+    budget_max: int = 200,
     verbose: bool = False,
 ) -> list[tuple[dict, object]]:
     """Run every grid combination headless and return one (result row,
@@ -388,7 +409,10 @@ def run_grid(
             initializer=_init_worker,
             initargs=(cloud_path, label_dim, verbose),
         ) as pool:
-            jobs_list = [(i, params, seed, beta, verbose) for i, params, _ in todo]
+            jobs_list = [
+                (i, params, seed, beta, budget_min, budget_max, verbose)
+                for i, params, _ in todo
+            ]
             for done_i, (run, row) in enumerate(
                 pool.imap_unordered(_run_combo_worker, jobs_list), start=1
             ):
@@ -405,7 +429,7 @@ def run_grid(
             )
             row, full_ids = _compute_row(
                 i, params, seed, beta, points, features, feature_names, labels,
-                n_classes, verbose=verbose,
+                n_classes, budget_min, budget_max, verbose=verbose,
             )
             results[key] = (row, full_ids)
             print(_progress_line(done_i, len(todo), row), file=sys.stderr)
@@ -449,11 +473,23 @@ def main() -> int:
         help="Skip combinations already present in --out (requires a previous run)",
     )
     parser.add_argument(
+        "--budget-min",
+        type=int,
+        default=100,
+        help="Lower bound of the per-tile labeling budget window (default: 100)",
+    )
+    parser.add_argument(
+        "--budget-max",
+        type=int,
+        default=200,
+        help="Upper bound of the per-tile labeling budget window (default: 200)",
+    )
+    parser.add_argument(
         "--rank-by",
-        choices=["score", "ari", "nmi"],
-        default="score",
+        choices=["acc_all", "acc_all_excl0", "score"],
+        default="acc_all",
         help="Column used to sort the CSV and pick the best run for "
-        "--best-labeled (default: score)",
+        "--best-labeled (default: acc_all)",
     )
     parser.add_argument(
         "--verbose",
@@ -470,11 +506,20 @@ def main() -> int:
     grid = load_grid(args.grid)
     rows = run_grid(
         args.cloud, args.label_dim, grid, args.seed, args.beta,
-        jobs=args.jobs, resume=args.resume, out_path=args.out, verbose=args.verbose,
+        jobs=args.jobs, resume=args.resume, out_path=args.out,
+        budget_min=args.budget_min, budget_max=args.budget_max, verbose=args.verbose,
     )
-    # Errors sort last; otherwise the --rank-by column desc, run asc for ties.
+    # Errors and over-budget rows sort last; otherwise the --rank-by column
+    # desc, run asc for ties.
     rank = args.rank_by
-    rows.sort(key=lambda r: (r[0].get(rank) is None, -(r[0].get(rank) or 0.0), r[0]["run"]))
+
+    def sort_key(r):
+        row = r[0]
+        failed = bool(row.get(rank) is None or row.get("error"))
+        over = row.get("over_budget") in (1, "1", True)
+        return (failed, over and not failed, -(row.get(rank) or 0.0), row["run"])
+
+    rows.sort(key=sort_key)
 
     with open(args.out, "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=_CSV_FIELDS)
@@ -503,6 +548,7 @@ def main() -> int:
             _, best_ids = _compute_row(
                 best_row["run"], params, args.seed, args.beta, points, features,
                 feature_names, labels, int(len(np.unique(labels))),
+                args.budget_min, args.budget_max,
             )
         headless.export_cluster_ids_las(args.cloud, args.best_labeled, best_ids)
         print(

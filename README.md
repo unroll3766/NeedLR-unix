@@ -100,16 +100,20 @@ python grid_search.py --cloud scene.las --label-dim classification \
 - `--jobs`: worker processes for the grid (default 1 = serial). BLAS threads are capped to 1 per worker automatically.
 - `--verbose`: show per-stage prints (`Creating KNN graph...`, `Applying ...`) and `processing tile X of N` lines. By default only one summary line per combination is printed to stderr.
 - `--resume`: skip combinations already present in `--out` and keep their rows (useful to extend a grid incrementally).
-- `--out`: CSV output, one row per combination, sorted by score descending. Columns include all parameters, `n_tiles`, `n_clusters`, `n_classes`, `mean_entropy`, `homogeneity`, `count_factor`, `score`, `ari`, `nmi`, per-stage timings (`t_downsample`, `t_graph`, `t_cluster`, `t_assign`, `t_merge`, `t_tile`, `t_total`), and `error` (rows that failed sort last).
+- `--budget-min` / `--budget-max`: per-tile labeling budget window, default 100/200. A tile is in budget when its local cluster count falls inside the window.
+- `--rank-by`: `{acc_all, acc_all_excl0, score}`, default `acc_all`. Sorts the CSV and picks the `--best-labeled` run.
+- `--out`: CSV output, one row per combination, sorted by the `--rank-by` column descending (error rows and `over_budget` rows sort last). Columns include all parameters, `n_tiles`, `n_clusters`, `n_classes`, `mean_entropy`, `homogeneity`, `count_factor`, `score`, `acc_all`, `acc_all_excl0`, `over_budget`, per-stage timings (`t_downsample`, `t_graph`, `t_cluster`, `t_assign`, `t_merge`, `t_tile`, `t_total`), and `error`.
 - `--best-labeled`: optional; writes a copy of the input cloud with the best run's per-point cluster ids in an int32 extra dimension `needlr_cluster`, ready to open in the GUI.
 
-**Scoring.** Each run's clusters are assigned to every original point by nearest sampled neighbour, then scored against `--label-dim`. With C = cluster count, K = number of distinct labels, N = subsampled point count, and H = size-weighted mean conditional entropy H(label | cluster) normalized by log K:
+**Accuracy at budget.** Each run's clusters are assigned to every original point by nearest sampled neighbour, then every merged cluster is labeled with its majority label from `--label-dim` — simulating a perfect labeling session. `acc_all` / `acc_all_excl0` compare those predictions against the reference labels on the whole cloud, with and without the unclassified class 0. The budget window is per tile: `count_factor` is the fraction of tiles whose cluster count is inside `[--budget-min, --budget-max]`, and `over_budget` flags runs where any tile is outside it. Tiling itself is unchanged: tiles are clustered independently and merged with globally unique ids before scoring.
+
+**Legacy score.** Still computed for reference: with K = number of distinct labels and H = size-weighted mean conditional entropy H(label | cluster) normalized by log K,
 
 ```
-score = exp(beta * (1 - H)) * (1 - log(C / K) / log(N / K))
+score = exp(beta * (1 - H)) * count_factor
 ```
 
-The exponential factor rewards cluster homogeneity; the log-scaled factor penalizes cluster count (annotation effort), from 1 at the ideal C = K down to 0 at C = N. The log scale matters: a linear penalty against N is nearly flat for realistic C << N, which let over-fragmented but pure clusterings win. `--beta` (default 5.0) tunes the homogeneity sharpness. `ari` and `nmi` are logged alongside as independent cross-checks, and `--rank-by {score,ari,nmi}` re-sorts the CSV (and picks the `--best-labeled` run) by any of the three. Note that a perfectly pure run scores e^beta, not 1 — only the ranking matters.
+where `count_factor` is now the in-window tile fraction (previously a log-scaled penalty `1 - log(C/K)/log(N/K)` against the subsampled count, which was nearly flat for C << N and let over-fragmented pure clusterings win). `--beta` (default 5.0) tunes the homogeneity sharpness. Note that a perfectly pure run scores e^beta, not 1 — only the ranking matters.
 
 ## Algorithms
 

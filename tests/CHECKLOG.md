@@ -502,3 +502,21 @@ new `environment.yml` on linux-64. No display server on this machine; GUI checks
   purple tint (press 3 again to revert; candidate for unbinding later). All 14 test
   scripts exit 0, py_compile clean, offscreen main.py OK (124), app_settings.json
   untouched.
+- 2026-12-22 — grid_search.py reworked to accuracy-at-budget: new
+  headless.budget_window_factor (fraction of tiles with local cluster count in
+  [--budget-min,--budget-max], default 100/200) and headless.accuracy_at_budget
+  (majority label per merged cluster, NN-propagated, acc_all + acc_all_excl0 on the
+  whole cloud, over_budget flag); run_tiled_pipeline now also returns
+  per_tile_clusters; tiling/merge logic itself unchanged. grid_score gained a
+  count_factor override so score = exp(beta*(1-H)) * in-window tile fraction (legacy
+  log-count kept when no override given). ARI/NMI removed entirely (columns,
+  --rank-by choices, sklearn metrics import; sklearn stays only for
+  NearestNeighbors in superpoint_graph). --rank-by is now {acc_all, acc_all_excl0,
+  score}, default acc_all; error and over_budget rows sort last but keep accuracy
+  columns. CLI gained --budget-min/--budget-max. tests/check_grid_search.py updated
+  (budget/accuracy unit checks, acc-sorted CSV, tight-budget flagging, rank-by
+  score, serial==parallel on acc_all, progress line fields). All 14 suites pass,
+  py_compile clean. Validation on example_tile_10_10.las (size 8192, k{16,24,32} x
+  z{2,3}, lp): top by acc_all is k=24 w={z:3} C=194 acc=0.916 (matches the
+  param-search finding); k=16 rows (C=313) are over_budget, score 0, sorted last.
+  README grid-search section rewritten for the new columns/flags/scoring.
