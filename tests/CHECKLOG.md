@@ -520,3 +520,11 @@ new `environment.yml` on linux-64. No display server on this machine; GUI checks
   z{2,3}, lp): top by acc_all is k=24 w={z:3} C=194 acc=0.916 (matches the
   param-search finding); k=16 rows (C=313) are over_budget, score 0, sorted last.
   README grid-search section rewritten for the new columns/flags/scoring.
+- 2026-12-24 — Review pass on f878502 (accuracy-at-budget): diff re-read end to end;
+  no ari/nmi leftovers in code/README/tests; --out help text updated to rank-by.
+  accuracy_at_budget majority-label computation vectorized (single bincount over
+  combined (cluster,label) keys instead of a flatnonzero scan per cluster; label
+  offset handled, regression-checked with non-zero-based labels). Validation rerun
+  on example_tile_10_10.las gives bit-identical acc values (k=24 z3 -> 0.91612).
+  All 14 suites pass on main, py_compile clean, offscreen main.py exit 124,
+  app_settings.json untouched.

@@ -340,14 +340,24 @@ def accuracy_at_budget(
     """
     labels = np.asarray(labels)
     full_ids = np.asarray(full_ids)
-    n_clusters = int(full_ids.max()) + 1 if full_ids.size and full_ids.max() >= 0 else 0
+    assigned = full_ids >= 0
+    n_clusters = int(full_ids.max()) + 1 if full_ids.size and assigned.any() else 0
+    # majority reference label per cluster, vectorized: bincount over the
+    # combined (cluster, label) key is one O(N) pass instead of one
+    # flatnonzero scan per cluster
     majority = np.full(n_clusters, -1, dtype=np.int64)
-    for cid in range(n_clusters):
-        member = np.flatnonzero(full_ids == cid)
-        if member.size:
-            vals, counts = np.unique(labels[member], return_counts=True)
-            majority[cid] = vals[int(np.argmax(counts))]
-    pred = np.where(full_ids >= 0, majority[np.clip(full_ids, 0, None)], -1)
+    label_offset = int(labels.min()) if labels.size else 0
+    if n_clusters:
+        lab = labels - label_offset
+        n_labels = int(lab.max()) + 1 if lab.size else 1
+        keys = full_ids[assigned] * n_labels + lab[assigned]
+        table = np.bincount(keys, minlength=n_clusters * n_labels).reshape(
+            n_clusters, n_labels
+        )
+        # argmax gives the offset label; map back to the original label value
+        majority = np.argmax(table, axis=1).astype(np.int64) + label_offset
+        majority[table.sum(axis=1) == 0] = -1
+    pred = np.where(assigned, majority[np.clip(full_ids, 0, None)], -1)
     acc_all = float(np.mean(pred == labels)) if labels.size else 0.0
     nonzero = labels != 0
     acc_excl0 = (

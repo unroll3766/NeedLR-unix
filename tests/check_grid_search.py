@@ -132,6 +132,15 @@ def check_entropy_and_score() -> None:
     ids0 = np.array([0, 0, 0, 1])
     acc0 = headless.accuracy_at_budget(labels0, ids0, [2], 1, 10)
     assert acc0["acc_all"] == 0.75 and acc0["acc_all_excl0"] == 0.5
+    # labels not starting at 0: majority values must map back to original labels
+    labels5 = np.array([5, 5, 7, 7])
+    ids5 = np.array([0, 0, 1, 1])
+    acc5 = headless.accuracy_at_budget(labels5, ids5, [2], 1, 10)
+    assert acc5["acc_all"] == 1.0 and acc5["acc_all_excl0"] == 1.0
+    labels5b = np.array([5, 5, 7, 5])
+    acc5b = headless.accuracy_at_budget(labels5b, ids5, [2], 1, 10)
+    # excl0 only drops label 0, and these labels are 5/7 -> same as acc_all here
+    assert acc5b["acc_all"] == 0.75 and acc5b["acc_all_excl0"] == 0.75
     print("ok: accuracy_at_budget (majority labels, whole-cloud acc, per-tile window)")
 
 

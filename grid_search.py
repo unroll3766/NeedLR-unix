@@ -454,7 +454,7 @@ def main() -> int:
         "--beta", type=float, default=5.0,
         help="Homogeneity reward sharpness in exp(beta*(1-H)) (default: 5.0)",
     )
-    parser.add_argument("--out", required=True, help="Output CSV path, sorted by score desc")
+    parser.add_argument("--out", required=True, help="Output CSV path, sorted by the --rank-by column desc")
     parser.add_argument(
         "--best-labeled",
         default=None,
